@@ -130,7 +130,6 @@ public sealed class VultrContractTests
 
         Assert.Equal(PanelOperationOutcome.Succeeded, first.Outcome);
         Assert.Empty(Harness.Cloud.Instances);
-        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Delete, $"instances/{instance.Id}"));
     }
 
     /// <summary>

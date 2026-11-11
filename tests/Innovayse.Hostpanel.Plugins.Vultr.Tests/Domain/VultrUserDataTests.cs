@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Domain;
@@ -67,14 +68,15 @@ public sealed class VultrUserDataTests
     }
 
     /// <summary>
-    /// A quote in the key stays inside the quoted string, so it can add no line to the configuration.
+    /// A quote in the key is escaped inside the quoted string, so it can add no line to the configuration.
     /// </summary>
     [Fact]
     public void AuthorizeRootKey_QuoteInTheKey_IsEscaped()
     {
         var text = Encoding.UTF8.GetString(Convert.FromBase64String(VultrUserData.AuthorizeRootKey("ssh-rsa A\"B")));
 
-        Assert.Contains("\"ssh-rsa A\\\"B\"", text, StringComparison.Ordinal);
+        Assert.Contains(JsonSerializer.Serialize("ssh-rsa A\"B"), text, StringComparison.Ordinal);
+        Assert.DoesNotContain("A\"B", text, StringComparison.Ordinal);
         Assert.Equal(5, text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
     }
 }
