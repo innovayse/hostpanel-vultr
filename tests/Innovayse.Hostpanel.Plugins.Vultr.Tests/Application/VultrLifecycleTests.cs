@@ -1,0 +1,393 @@
+using System.Net;
+using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Provisioning;
+using Hostpanel.Sdk.Plugins.VirtualServers;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
+using Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Configuration;
+using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
+using Microsoft.Extensions.Logging;
+
+namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Application;
+
+/// <summary>
+/// Terminate, reinstall, change plan and reset the root password: a terminate really deletes and counts an instance
+/// as gone only on the platform's own not found answer.
+/// </summary>
+public sealed class VultrLifecycleTests
+{
+    /// <summary>
+    /// Gets the harness the test runs on.
+    /// </summary>
+    private ProviderHarness Harness { get; } = new();
+
+    /// <summary>
+    /// Builds a terminate context for an instance.
+    /// </summary>
+    /// <param name="reference">The reference of the instance.</param>
+    /// <returns>The context.</returns>
+    private static PanelTerminateContext Terminate(string reference)
+    {
+        return new PanelTerminateContext(ProviderHarness.Server(), ProviderHarness.Service(reference), "cancelled");
+    }
+
+    /// <summary>
+    /// Builds a reinstall context for an instance.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <param name="image">The image id.</param>
+    /// <returns>The context.</returns>
+    private static VirtualServerRebuildContext Rebuild(FakeInstance instance, string image)
+    {
+        return new VirtualServerRebuildContext(
+            ProviderHarness.Server(),
+            ProviderHarness.Service(ProviderHarness.Reference(instance)),
+            image,
+            ProviderHarness.SamplePassword);
+    }
+
+    /// <summary>
+    /// Builds a plan change context for an instance.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <param name="plan">The id of the plan.</param>
+    /// <returns>The context.</returns>
+    private static PanelChangePackageContext ChangePlan(FakeInstance instance, string plan)
+    {
+        return new PanelChangePackageContext(
+            ProviderHarness.Server(),
+            ProviderHarness.Service(ProviderHarness.Reference(instance)),
+            new PanelPackage(plan));
+    }
+
+    /// <summary>
+    /// A terminate deletes the instance, waits until the platform no longer holds it, and answers Succeeded.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_ExistingInstance_DeletesItAndWaitsUntilItIsGone()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+
+        var result = await Harness.Provider.TerminateServerAsync(
+            Terminate(ProviderHarness.Reference(instance)),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Empty(Harness.Cloud.Instances);
+        Assert.Equal(1, Harness.Clock.Pauses);
+    }
+
+    /// <summary>
+    /// An instance the platform itself answers is not there is already terminated.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_InstanceTheCloudDoesNotHold_IsAlreadyApplied()
+    {
+        var result = await Harness.Provider.TerminateServerAsync(
+            Terminate("00000000-0000-4000-8000-999999999999"),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, result.Outcome);
+        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Delete, "instances/00000000-0000-4000-8000-999999999999"));
+    }
+
+    /// <summary>
+    /// A reference the host never got from this plugin is already terminated, and nothing is sent.
+    /// </summary>
+    /// <param name="reference">The reference, or <see langword="null"/> for none.</param>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("1042")]
+    public async Task Terminate_ReferenceThatIsNotAnId_IsAlreadyAppliedWithoutARequest(string? reference)
+    {
+        var result = await Harness.Provider.TerminateServerAsync(
+            new PanelTerminateContext(ProviderHarness.Server(), ProviderHarness.Service(reference), "cancelled"),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, result.Outcome);
+        Assert.Empty(Harness.Cloud.Requests);
+    }
+
+    /// <summary>
+    /// A not found answer that is not the platform's own, one of a proxy in front of it, is never taken for a deleted
+    /// instance: the instance may still exist and be billed, so the call throws.
+    /// </summary>
+    /// <param name="body">The body of the answer.</param>
+    [Theory]
+    [InlineData("")]
+    [InlineData("<html><body>404 Not Found</body></html>")]
+    [InlineData("{\"error\":\"Invalid instance ID.\"}")]
+    [InlineData("{\"error\":\"Invalid instance ID.\",\"status\":500}")]
+    [InlineData("[\"status\",404]")]
+    public async Task Terminate_NotFoundThatIsNotTheCloudsOwn_Throws(string body)
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.Override = request => request.Method == HttpMethod.Delete
+            ? new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent(body) }
+            : null;
+
+        await Assert.ThrowsAsync<VultrApiException>(
+            () => Harness.Provider.TerminateServerAsync(
+                Terminate(ProviderHarness.Reference(instance)),
+                CancellationToken.None));
+
+        Assert.Single(Harness.Cloud.Instances);
+    }
+
+    /// <summary>
+    /// An API key that may not delete is a refusal, and the instance is still there.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_ForbiddenKey_IsRefusedWithAccessDenied()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.Override = request => request.Method == HttpMethod.Delete
+            ? FakeVultr.Error(HttpStatusCode.Forbidden)
+            : null;
+
+        var result = await Harness.Provider.TerminateServerAsync(
+            Terminate(ProviderHarness.Reference(instance)),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
+        Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
+        Assert.Single(Harness.Cloud.Instances);
+    }
+
+    /// <summary>
+    /// A delete the platform accepts but does not carry out within the bounded wait is thrown, never counted as done.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_InstanceStaysAfterTheDelete_ThrowsAfterTheBoundedWait()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.ActionPolls = 1000;
+
+        await Assert.ThrowsAsync<VultrApiException>(
+            () => Harness.Provider.TerminateServerAsync(
+                Terminate(ProviderHarness.Reference(instance)),
+                CancellationToken.None));
+
+        Assert.Equal(VultrPolling.MaxAttempts, Harness.Clock.Pauses);
+        Assert.Single(Harness.Cloud.Instances);
+    }
+
+    /// <summary>
+    /// A reinstall of the system the instance runs calls the reinstall action and answers the password of the answer.
+    /// </summary>
+    [Fact]
+    public async Task Rebuild_SameSystem_ReinstallsAndAnswersThePassword()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+
+        var result = await Harness.Provider.RebuildServerAsync(Rebuild(instance, "215"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal(FakeVultr.GeneratedPassword, result.Value!.GeneratedPassword);
+        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/reinstall"));
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
+        Assert.Equal(1, Harness.Clock.Pauses);
+    }
+
+    /// <summary>
+    /// A rebuild from another system installs that system through the update call and sends no reinstall.
+    /// </summary>
+    [Fact]
+    public async Task Rebuild_OtherSystem_InstallsItThroughTheUpdate()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+
+        var result = await Harness.Provider.RebuildServerAsync(Rebuild(instance, "477"), CancellationToken.None);
+
+        var update = Assert.Single(Harness.Cloud.Requests, request => request.Method == HttpMethod.Patch);
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Contains("\"os_id\":477", update.Body, StringComparison.Ordinal);
+        Assert.Equal(477, instance.OsId);
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/reinstall"));
+        Assert.Equal(FakeVultr.GeneratedPassword, result.Value!.GeneratedPassword);
+    }
+
+    /// <summary>
+    /// An image that cannot be installed is refused as unknown and nothing is erased.
+    /// </summary>
+    /// <param name="image">The image id.</param>
+    [Theory]
+    [InlineData("ubuntu")]
+    [InlineData("999")]
+    [InlineData("159")]
+    public async Task Rebuild_ImageThatCannotBeInstalled_IsRefusedWithImageUnknown(string image)
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+
+        var result = await Harness.Provider.RebuildServerAsync(Rebuild(instance, image), CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.ImageUnknown, result.Reason);
+        Assert.Equal(0, Harness.Cloud.Requests.Count(request => request.Method != HttpMethod.Get));
+    }
+
+    /// <summary>
+    /// A suspended instance is not reinstalled.
+    /// </summary>
+    [Fact]
+    public async Task Rebuild_SuspendedInstance_IsRefusedWithAccessDenied()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
+        instance.Tags.Add("hostpanel-suspended");
+
+        var result = await Harness.Provider.RebuildServerAsync(Rebuild(instance, "215"), CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/reinstall"));
+    }
+
+    /// <summary>
+    /// A reinstall repeats the work every time it is asked, as the contract says.
+    /// </summary>
+    [Fact]
+    public async Task Rebuild_Repeated_ReinstallsEveryTime()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+
+        await Harness.Provider.RebuildServerAsync(Rebuild(instance, "215"), CancellationToken.None);
+        await Harness.Provider.RebuildServerAsync(Rebuild(instance, "215"), CancellationToken.None);
+
+        Assert.Equal(2, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/reinstall"));
+    }
+
+    /// <summary>
+    /// A move to a larger plan is sent once and waits until the platform shows the instance on the new plan.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_LargerPlan_MovesAndWaitsUntilItSettles()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+
+        var result = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-4c-8gb"), CancellationToken.None);
+
+        var update = Assert.Single(Harness.Cloud.Requests, request => request.Method == HttpMethod.Patch);
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Contains("\"plan\":\"vc2-4c-8gb\"", update.Body, StringComparison.Ordinal);
+        Assert.Equal("vc2-4c-8gb", instance.Plan);
+        Assert.Equal(1, Harness.Clock.Pauses);
+    }
+
+    /// <summary>
+    /// An instance already on the plan is already moved, and nothing is sent.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_SamePlan_IsAlreadyApplied()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+
+        var result = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-1c-1gb"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, result.Outcome);
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
+    }
+
+    /// <summary>
+    /// An instance that is still resizing towards the plan is not reported as moved before it has settled.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_SamePlanWhileResizing_Throws()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        instance.Status = "resizing";
+
+        await Assert.ThrowsAsync<VultrApiException>(
+            () => Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-1c-1gb"), CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A plan with a smaller disk is refused, because a disk cannot shrink.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_SmallerDisk_IsRefusedWithOther()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142", plan: "vc2-4c-8gb");
+
+        var result = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-1c-1gb"), CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
+    }
+
+    /// <summary>
+    /// A plan that does not exist, or that the region of the instance does not offer, is refused as unknown.
+    /// </summary>
+    /// <param name="plan">The id of the plan.</param>
+    [Theory]
+    [InlineData("vc2-9c-99gb")]
+    [InlineData("vc2-1c-512mb")]
+    public async Task ChangePlan_PlanThatCannotBeOrdered_IsRefusedWithPackageUnknown(string plan)
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+
+        var result = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, plan), CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.PackageUnknown, result.Reason);
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
+    }
+
+    /// <summary>
+    /// The plans of the region of the instance decide, not the region of the settings.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_PlanOfTheRegionOfTheInstance_IsOrderable()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142", plan: "vc2-1c-512mb");
+        instance.Region = "fra";
+
+        var result = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-1c-1gb"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal("vc2-1c-1gb", instance.Plan);
+    }
+
+    /// <summary>
+    /// A suspended instance is not moved.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_SuspendedInstance_IsRefusedWithAccessDenied()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
+        instance.Tags.Add("hostpanel-suspended");
+
+        var result = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-2c-4gb"), CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
+    }
+
+    /// <summary>
+    /// The plugin has no call to reset a root password, so a known instance answers NotSupported and nothing
+    /// is changed.
+    /// </summary>
+    [Fact]
+    public async Task ResetRootPassword_KnownInstance_IsNotSupported()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        var context = ProviderHarness.On(instance);
+
+        var result = await Harness.Provider.ResetRootPasswordAsync(
+            new PanelChangePasswordContext(context.Server, context.Service, ProviderHarness.SamplePassword),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.NotSupported, result.Outcome);
+        Assert.Equal(0, Harness.Cloud.Requests.Count(request => request.Method != HttpMethod.Get));
+    }
+
+    /// <summary>
+    /// A completed plan change is logged with the service id and nothing else about the instance.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_Success_LogsTheServiceIdOnly()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+
+        await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-2c-4gb"), CancellationToken.None);
+
+        var line = Assert.Single(Harness.Log.Entries, entry => entry.Level == LogLevel.Information);
+        Assert.Equal("Vultr instance of service 42 moved to another plan.", line.Text);
+        Assert.DoesNotContain("vc2-2c-4gb", line.Text, StringComparison.Ordinal);
+    }
+}

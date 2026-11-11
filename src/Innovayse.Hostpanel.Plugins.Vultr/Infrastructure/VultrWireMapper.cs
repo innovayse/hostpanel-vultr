@@ -1,0 +1,143 @@
+using Hostpanel.Sdk.Plugins.VirtualServers;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
+using Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Dtos;
+
+namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure;
+
+/// <summary>
+/// The one place the platform's JSON shapes become Domain types. A member the plugin cannot do without (an
+/// instance's id or plan) that is missing means the answer is not the platform's, and is thrown instead of guessed.
+/// </summary>
+internal static class VultrWireMapper
+{
+    /// <summary>
+    /// Maps an instance.
+    /// </summary>
+    /// <param name="wire">
+    /// The instance as the platform described it, or <see langword="null"/> when the answer held none.
+    /// </param>
+    /// <returns>The instance.</returns>
+    /// <exception cref="VultrApiException">The instance, its id or its plan is missing.</exception>
+    public static VultrInstance ToInstance(VultrInstanceWire? wire)
+    {
+        if (wire is null || !VultrReferences.TryParse(wire.Id, out var id) || string.IsNullOrEmpty(wire.Plan))
+        {
+            throw new VultrApiException("the answer holds an instance without an id or a plan");
+        }
+
+        return new VultrInstance(
+            id,
+            wire.Label ?? string.Empty,
+            VultrInstanceStatuses.Parse(wire.Status),
+            VultrPowerStatuses.Parse(wire.PowerStatus),
+            VultrServerStatuses.Parse(wire.ServerStatus),
+            wire.Plan,
+            wire.OsId ?? 0,
+            wire.Region ?? string.Empty,
+            wire.Tags ?? [],
+            VultrAddresses.Ipv4From(wire.MainIp),
+            VultrAddresses.Ipv6From(wire.V6MainIp),
+            VultrSizes.FromMegabytes(wire.Ram),
+            VultrSizes.FromGigabytes(wire.Disk),
+            VultrSizes.FromGigabytes(wire.AllowedBandwidth));
+    }
+
+    /// <summary>
+    /// Reads the root password an answer carries.
+    /// </summary>
+    /// <param name="wire">
+    /// The instance as the platform described it, or <see langword="null"/> when the answer held none.
+    /// </param>
+    /// <returns>The password; it holds no value when the answer carried none.</returns>
+    public static VultrRootPassword ToPassword(VultrInstanceWire? wire)
+    {
+        var password = wire?.DefaultPassword;
+        return new VultrRootPassword(string.IsNullOrEmpty(password) ? null : password);
+    }
+
+    /// <summary>
+    /// Maps a plan, leaving it out when the platform says it is not offered in the region.
+    /// </summary>
+    /// <param name="wire">The plan.</param>
+    /// <param name="region">The id of the region the plan must be offered in.</param>
+    /// <returns>
+    /// The plan, or <see langword="null"/> for a plan without an id or one the region does not offer.
+    /// </returns>
+    public static VirtualServerPlan? ToPlan(VultrPlanWire wire, string region)
+    {
+        if (string.IsNullOrEmpty(wire.Id) || (wire.Locations is { } locations && !locations.Contains(region)))
+        {
+            return null;
+        }
+
+        return new VirtualServerPlan(
+            wire.Id,
+            wire.VcpuCount,
+            VultrSizes.FromMegabytes(wire.Ram),
+            VultrSizes.FromGigabytes(wire.Disk));
+    }
+
+    /// <summary>
+    /// Maps an operating system. Its id is the number Vultr gives it, as text.
+    /// </summary>
+    /// <param name="wire">The system.</param>
+    /// <returns>
+    /// The image, or <see langword="null"/> for a system without an id or a name, or one that needs more than its id.
+    /// </returns>
+    public static VirtualServerImage? ToImage(VultrSystemWire wire)
+    {
+        var id = wire.Id.GetValueOrDefault();
+        if (id <= 0 || string.IsNullOrWhiteSpace(wire.Name) || !VultrSystemFamilies.IsInstallable(wire.Family))
+        {
+            return null;
+        }
+
+        return new VirtualServerImage(VultrSystemIds.Format(id), wire.Name);
+    }
+
+    /// <summary>
+    /// Maps a page of instances.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <returns>The page.</returns>
+    public static VultrPage<VultrInstance> ToInstancePage(VultrInstancesWire wire)
+    {
+        var instances = (wire.Instances ?? []).Select(ToInstance).ToList();
+        return new VultrPage<VultrInstance>(instances, NextCursor(wire.Meta), wire.Meta?.Total);
+    }
+
+    /// <summary>
+    /// Maps a page of plans, leaving out the ones the region does not offer.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <param name="region">The id of the region the plans must be offered in.</param>
+    /// <returns>The page.</returns>
+    public static VultrPage<VirtualServerPlan> ToPlanPage(VultrPlansWire wire, string region)
+    {
+        var plans = (wire.Plans ?? []).Select(plan => ToPlan(plan, region)).OfType<VirtualServerPlan>().ToList();
+        return new VultrPage<VirtualServerPlan>(plans, NextCursor(wire.Meta), wire.Meta?.Total);
+    }
+
+    /// <summary>
+    /// Maps a page of operating systems, leaving out the ones that cannot be installed by id.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <returns>The page.</returns>
+    public static VultrPage<VirtualServerImage> ToImagePage(VultrSystemsWire wire)
+    {
+        var images = (wire.Systems ?? []).Select(ToImage).OfType<VirtualServerImage>().ToList();
+        return new VultrPage<VirtualServerImage>(images, NextCursor(wire.Meta), wire.Meta?.Total);
+    }
+
+    /// <summary>
+    /// Reads the cursor of the next page; Vultr answers an empty text on the last page.
+    /// </summary>
+    /// <param name="meta">The paging information of a page, or <see langword="null"/>.</param>
+    /// <returns>The cursor, or <see langword="null"/> on the last page.</returns>
+    private static string? NextCursor(VultrMetaWire? meta)
+    {
+        var next = meta?.Links?.Next;
+        return string.IsNullOrEmpty(next) ? null : next;
+    }
+}

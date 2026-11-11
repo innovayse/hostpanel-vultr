@@ -1,0 +1,168 @@
+using Hostpanel.Sdk.Plugins.Provisioning;
+using Hostpanel.Sdk.Plugins.VirtualServers;
+using Innovayse.Hostpanel.Plugins.Vultr.Application;
+using Microsoft.Extensions.Configuration;
+
+namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
+
+/// <summary>
+/// The provider wired the way the host wires it, with the real classes and only the outside faked: a fake Vultr
+/// behind a fake transport, a recording logger and a clock whose pauses take no time. It also builds the contexts
+/// the tests send.
+/// </summary>
+internal sealed class ProviderHarness
+{
+    /// <summary>
+    /// The root password every sample create asks for; synthetic. The platform cannot set it and the plugin never
+    /// sends it.
+    /// </summary>
+    public const string SamplePassword = "Sample-pass-9154";
+
+    /// <summary>
+    /// The host name of the saved server; synthetic.
+    /// </summary>
+    public const string Host = "api.vultr.example.test";
+
+    /// <summary>
+    /// The region the plugin settings name.
+    /// </summary>
+    public const string Region = "ewr";
+
+    /// <summary>
+    /// The moment the stopped clock shows.
+    /// </summary>
+    public static readonly DateTimeOffset Now = new(2026, 11, 11, 9, 30, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// Initializes the harness with an empty account and the region set.
+    /// </summary>
+    public ProviderHarness()
+        : this(Region)
+    {
+    }
+
+    /// <summary>
+    /// Initializes the harness with an empty account.
+    /// </summary>
+    /// <param name="region">
+    /// The value of the region setting, or <see langword="null"/> to leave the setting out.
+    /// </param>
+    public ProviderHarness(string? region)
+    {
+        Cloud = new FakeVultr();
+        Transport = new FakePanelTransport(Cloud);
+        Log = new RecordingLogger<VultrProvisioningProvider>();
+        Clock = new ManualTimeProvider(Now);
+        var settings = new Dictionary<string, string?>();
+        if (region is not null)
+        {
+            settings["integration:vultr:region"] = region;
+        }
+
+        Provider = new VultrProvisioningProvider(
+            new ConfigurationBuilder().AddInMemoryCollection(settings).Build(),
+            Log,
+            Transport,
+            Clock);
+    }
+
+    /// <summary>
+    /// Gets the fake Vultr.
+    /// </summary>
+    public FakeVultr Cloud { get; }
+
+    /// <summary>
+    /// Gets the fake transport.
+    /// </summary>
+    public FakePanelTransport Transport { get; }
+
+    /// <summary>
+    /// Gets the logger the provider writes to.
+    /// </summary>
+    public RecordingLogger<VultrProvisioningProvider> Log { get; }
+
+    /// <summary>
+    /// Gets the clock, which counts the pauses.
+    /// </summary>
+    public ManualTimeProvider Clock { get; }
+
+    /// <summary>
+    /// Gets the provider under test.
+    /// </summary>
+    public VultrProvisioningProvider Provider { get; }
+
+    /// <summary>
+    /// Builds the saved server of the fake, reached over HTTPS on the default port.
+    /// </summary>
+    /// <param name="key">The key to use; the fake accepts <see cref="FakeVultr.Key"/>.</param>
+    /// <param name="useSsl">The server's SSL setting.</param>
+    /// <returns>The server.</returns>
+    public static PanelServerConnection Server(string? key = FakeVultr.Key, bool useSsl = true)
+    {
+        return new PanelServerConnection(7, "cloud-one", Host, null, null, useSsl, null, null, key);
+    }
+
+    /// <summary>
+    /// Builds the service of a reference.
+    /// </summary>
+    /// <param name="reference">The instance's reference, or <see langword="null"/> for a create.</param>
+    /// <returns>The service.</returns>
+    public static PanelService Service(string? reference)
+    {
+        return new PanelService(42, reference);
+    }
+
+    /// <summary>
+    /// Builds the context of an operation on one instance.
+    /// </summary>
+    /// <param name="instance">The instance the context is for.</param>
+    /// <returns>The context.</returns>
+    public static PanelAccountContext On(FakeInstance instance)
+    {
+        return new PanelAccountContext(Server(), Service(Reference(instance)));
+    }
+
+    /// <summary>
+    /// Builds the context of an operation on a reference the platform does not hold.
+    /// </summary>
+    /// <returns>The context.</returns>
+    public static PanelAccountContext OnUnknown()
+    {
+        return new PanelAccountContext(Server(), Service("00000000-0000-4000-8000-999999999999"));
+    }
+
+    /// <summary>
+    /// Writes the reference of an instance as the host keeps it.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <returns>The reference.</returns>
+    public static string Reference(FakeInstance instance)
+    {
+        return instance.Id.ToString("D");
+    }
+
+    /// <summary>
+    /// Builds a create for the sample client.
+    /// </summary>
+    /// <param name="name">The instance name the host chose.</param>
+    /// <param name="plan">The plan id.</param>
+    /// <param name="image">The image id.</param>
+    /// <param name="sshKey">An SSH public key, or <see langword="null"/> for none.</param>
+    /// <returns>The context.</returns>
+    public static VirtualServerCreateContext Create(
+        string name = "web-0142",
+        string plan = "vc2-1c-1gb",
+        string image = "215",
+        string? sshKey = null)
+    {
+        return new VirtualServerCreateContext(
+            Server(),
+            Service(null),
+            new PanelClientRef("client-1", "owner@example.test", "Sample Client"),
+            new PanelPackage(plan),
+            image,
+            name,
+            SamplePassword,
+            sshKey);
+    }
+}
