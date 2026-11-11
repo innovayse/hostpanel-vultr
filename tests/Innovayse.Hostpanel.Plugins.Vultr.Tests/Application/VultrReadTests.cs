@@ -121,7 +121,7 @@ public sealed class VultrReadTests
         Assert.Equal(
             new[] { "vc2-1c-1gb", "vc2-2c-4gb", "vc2-4c-8gb" },
             result.Value!.Select(plan => plan.Name).ToArray());
-        var second = result.Value.Single(plan => plan.Name == "vc2-2c-4gb");
+        var second = result.Value!.Single(plan => plan.Name == "vc2-2c-4gb");
         Assert.Equal(2, second.CpuCores);
         Assert.Equal(4096L * 1024 * 1024, second.MemoryBytes);
         Assert.Equal(80L * 1024 * 1024 * 1024, second.DiskBytes);
