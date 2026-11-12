@@ -201,8 +201,8 @@ internal sealed class VultrSender
             try
             {
                 RequireApiAnswer(call, response);
-                var text = await _http.ReadBoundedAsync(response, _limits.MaxBodyBytes, _limits.Deadline, ct);
-                return Classify(call, response, text);
+                var bytes = await _http.ReadBoundedAsync(response, _limits.MaxBodyBytes, _limits.Deadline, ct);
+                return Classify(call, response, Encoding.UTF8.GetString(bytes));
             }
             catch (PluginHttpException exception)
             {
