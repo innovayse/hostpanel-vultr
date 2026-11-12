@@ -15,18 +15,21 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Application;
 /// <summary>
 /// Vultr as a Hostpanel virtual server plugin (<see cref="IVirtualServerPlugin"/>, with the server listing of
 /// <see cref="IVirtualServerListPlugin"/>). One instance serves every Vultr account: each call carries its server
-/// record, whose API token is the API key, and the plugin keeps no state between calls. The provisioning reference
-/// of a virtual server is its Vultr id. A create is keyed on the label the host chose and stored before the first
-/// call, together with a tag that records the service, so a repeated create finds the instance and answers
+/// record, whose API token is the API key, and the plugin keeps no state between calls. The provisioning reference of a
+/// virtual server is its Vultr id. A create is keyed on the label the host chose and stored before the first call,
+/// together with a tag that records the service, so a repeated create finds the instance and answers
 /// <see cref="PanelOperationOutcome.AlreadyApplied"/>.
 /// </summary>
 /// <remarks>
-/// Vultr bills an instance until it is deleted, so a terminate deletes the instance for good. Every change waits
-/// for the instance to show it, for about ninety seconds (about three minutes for a create), and throws when it
-/// has not, so the host retries. An answer that is not a clear, final refusal (a rate limit, a server error, any
-/// other client error) is thrown too. The platform's own sentences are never read, returned or logged. The plugin
-/// has no console session and no root password reset to call, so those two operations answer
-/// <see cref="PanelOperationOutcome.NotSupported"/>.
+/// Vultr bills an instance until it is deleted, so a terminate deletes the instance for good. Every change waits for
+/// the instance to show it, for ninety seconds on the clock (three minutes for a create), and throws when it has not,
+/// so the host retries. An answer that is not a clear, final refusal (a rate limit, a server error, a platform that
+/// cannot be reached, any other client error) is thrown too. The platform's own sentences are never read, returned or
+/// logged. The plugin has no console session and no root password reset to call, so those two operations answer
+/// <see cref="PanelOperationOutcome.NotSupported"/>. Vultr generates the root password and returns it only to the call
+/// that creates or reinstalls the instance, so a repeated create answers
+/// <see cref="PanelOperationOutcome.AlreadyApplied"/> with no password: the plugin has none to hand back, which is not
+/// the requested password having been applied.
 /// </remarks>
 public sealed class VultrProvisioningProvider : ProvisioningProviderBase, IVirtualServerListPlugin
 {
@@ -276,8 +279,8 @@ public sealed class VultrProvisioningProvider : ProvisioningProviderBase, IVirtu
     /// <typeparam name="TResult">The kind of answer the operation gives.</typeparam>
     /// <param name="server">The server record the host saved.</param>
     /// <param name="unusable">
-    /// The answer when the record cannot be called: no key, no SSL, an unusable host name or port. Nothing is
-    /// sent then.
+    /// The answer when the record cannot be called: no key, no SSL, or a host name or port other than the API's.
+    /// Nothing is sent then.
     /// </param>
     /// <param name="run">The operation.</param>
     /// <returns>The answer of the operation, or <paramref name="unusable"/>.</returns>

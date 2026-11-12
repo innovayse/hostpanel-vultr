@@ -1,15 +1,15 @@
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 
 /// <summary>
-/// A read-only stream that makes up its content: it answers one chunk of the letter x at once, then either goes on
-/// forever or waits until the reader gives up.
+/// A read-only stream that makes up its content: it answers one chunk of the letter x at once, then goes on forever,
+/// waits until the reader gives up, or breaks the connection.
 /// </summary>
 internal sealed class GeneratedStream : Stream
 {
     /// <summary>
-    /// Whether the stream stops answering after the first chunk, instead of going on forever.
+    /// How the stream behaves after the first chunk.
     /// </summary>
-    private readonly bool _stalls;
+    private readonly GeneratedBody _behaviour;
 
     /// <summary>
     /// Whether the first chunk has been given.
@@ -19,12 +19,10 @@ internal sealed class GeneratedStream : Stream
     /// <summary>
     /// Initializes the stream.
     /// </summary>
-    /// <param name="stalls">
-    /// <see langword="true"/> to stall after the first chunk, <see langword="false"/> to go on forever.
-    /// </param>
-    public GeneratedStream(bool stalls)
+    /// <param name="behaviour">How the stream behaves after the first chunk.</param>
+    public GeneratedStream(GeneratedBody behaviour)
     {
-        _stalls = stalls;
+        _behaviour = behaviour;
     }
 
     /// <inheritdoc/>
@@ -60,9 +58,14 @@ internal sealed class GeneratedStream : Stream
     /// <inheritdoc/>
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
-        if (_stalls && _firstChunkGiven)
+        if (_behaviour == GeneratedBody.Stalls && _firstChunkGiven)
         {
             await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+
+        if (_behaviour == GeneratedBody.Breaks && _firstChunkGiven)
+        {
+            throw new IOException("connection reset by api.vultr.com:443");
         }
 
         _firstChunkGiven = true;

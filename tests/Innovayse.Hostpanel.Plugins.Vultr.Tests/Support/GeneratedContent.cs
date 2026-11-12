@@ -6,25 +6,23 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 internal sealed class GeneratedContent : HttpContent
 {
     /// <summary>
-    /// Whether the body stalls after its first chunk, instead of going on forever.
+    /// How the body behaves after its first chunk.
     /// </summary>
-    private readonly bool _stalls;
+    private readonly GeneratedBody _behaviour;
 
     /// <summary>
     /// Initializes the body.
     /// </summary>
-    /// <param name="stalls">
-    /// <see langword="true"/> to stall after the first chunk, <see langword="false"/> to go on forever.
-    /// </param>
-    public GeneratedContent(bool stalls)
+    /// <param name="behaviour">How the body behaves after its first chunk.</param>
+    public GeneratedContent(GeneratedBody behaviour)
     {
-        _stalls = stalls;
+        _behaviour = behaviour;
     }
 
     /// <inheritdoc/>
     protected override Task<Stream> CreateContentReadStreamAsync()
     {
-        return Task.FromResult<Stream>(new GeneratedStream(_stalls));
+        return Task.FromResult<Stream>(new GeneratedStream(_behaviour));
     }
 
     /// <inheritdoc/>

@@ -9,8 +9,8 @@ using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Application;
 
 /// <summary>
-/// What every operation on an existing instance shares: reading the instance the host's reference names, turning
-/// a failure into an outcome, and refusing to act on an instance that is in the middle of another change.
+/// What every operation on an existing instance shares: reading the instance the host's reference names, turning a
+/// failure into an outcome, and refusing to act on an instance that is in the middle of another change.
 /// </summary>
 internal static class VultrInstanceAccess
 {
@@ -21,8 +21,8 @@ internal static class VultrInstanceAccess
     /// <param name="service">The service; its reference is the platform's id of the instance.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// The instance, or <c>NotFound</c> when the reference is not one the plugin issued or the account holds no
-    /// such instance.
+    /// The instance, or <c>NotFound</c> when the reference is not one the plugin issued or the account holds no such
+    /// instance.
     /// </returns>
     public static Task<VultrResult<VultrInstance>> LoadAsync(IVultrApi api, PanelService service, CancellationToken ct)
     {
@@ -69,7 +69,18 @@ internal static class VultrInstanceAccess
     }
 
     /// <summary>
-    /// Builds the refusal for an instance the host has suspended, which the client may neither start nor change.
+    /// Builds the refusal of an operation that returns no value for an instance the host has suspended, which the
+    /// client may neither start nor change.
+    /// </summary>
+    /// <returns>A refusal with <see cref="PanelRefusalReason.AccessDenied"/>.</returns>
+    public static PanelActionResult Suspended()
+    {
+        return PanelActionResult.Refused(PanelRefusalReason.AccessDenied);
+    }
+
+    /// <summary>
+    /// Builds the refusal of an operation that returns a value for an instance the host has suspended, which the client
+    /// may neither start nor change.
     /// </summary>
     /// <typeparam name="T">The kind of value the operation answers.</typeparam>
     /// <returns>A refusal with <see cref="PanelRefusalReason.AccessDenied"/>.</returns>
@@ -84,14 +95,16 @@ internal static class VultrInstanceAccess
     /// </summary>
     /// <param name="instance">The instance.</param>
     /// <exception cref="VultrApiException">
-    /// The instance is being created, moved, reinstalled or held by another operation, or its state is unknown.
-    /// The host retries the operation when the platform has finished.
+    /// The instance is being created, moved, reinstalled or held by another operation, or its state is unknown. The
+    /// host retries the operation when the platform has finished.
     /// </exception>
     public static void RequireSettled(VultrInstance instance)
     {
         if (!instance.IsSettled)
         {
-            throw new VultrApiException("the instance is changing state or its state is unknown");
+            throw new VultrApiException(
+                VultrApiFailureKind.Unsettled,
+                "the instance is changing state or its state is unknown");
         }
     }
 }

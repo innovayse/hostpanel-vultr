@@ -6,22 +6,23 @@ using Microsoft.Extensions.Configuration;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 
 /// <summary>
-/// The provider wired the way the host wires it, with the real classes and only the outside faked: a fake Vultr
-/// behind a fake transport, a recording logger and a clock whose pauses take no time. It also builds the contexts
-/// the tests send.
+/// The provider wired the way the host wires it, with the real classes and only the outside faked: a fake Vultr behind
+/// a fake transport, a recording logger and a clock whose pauses take no time. It is the one place a provider is built
+/// in the tests, and it also builds the contexts the tests send. The host name is the real one of the API, as the
+/// plugin sends nothing anywhere else; the fake platform answers in its place.
 /// </summary>
 internal sealed class ProviderHarness
 {
     /// <summary>
-    /// The root password every sample create asks for; synthetic. The platform cannot set it and the plugin never
-    /// sends it.
+    /// The root password every sample create asks for; synthetic. The platform cannot set it and the plugin never sends
+    /// it.
     /// </summary>
     public const string SamplePassword = "Sample-pass-9154";
 
     /// <summary>
-    /// The host name of the saved server; synthetic.
+    /// The host name of the saved server: the API's own, which the fake platform answers.
     /// </summary>
-    public const string Host = "api.vultr.example.test";
+    public const string Host = "api.vultr.com";
 
     /// <summary>
     /// The region the plugin settings name.
@@ -29,7 +30,7 @@ internal sealed class ProviderHarness
     public const string Region = "ewr";
 
     /// <summary>
-    /// The moment the stopped clock shows.
+    /// The moment the clock starts at.
     /// </summary>
     public static readonly DateTimeOffset Now = new(2026, 11, 11, 9, 30, 0, TimeSpan.Zero);
 
@@ -52,7 +53,7 @@ internal sealed class ProviderHarness
         Cloud = new FakeVultr();
         Transport = new FakePanelTransport(Cloud);
         Log = new RecordingLogger<VultrProvisioningProvider>();
-        Clock = new ManualTimeProvider(Now);
+        Clock = new SteppingClock(Now);
         var settings = new Dictionary<string, string?>();
         if (region is not null)
         {
@@ -82,9 +83,9 @@ internal sealed class ProviderHarness
     public RecordingLogger<VultrProvisioningProvider> Log { get; }
 
     /// <summary>
-    /// Gets the clock, which counts the pauses.
+    /// Gets the clock, which counts the pauses and shows how long the plugin waited.
     /// </summary>
-    public ManualTimeProvider Clock { get; }
+    public SteppingClock Clock { get; }
 
     /// <summary>
     /// Gets the provider under test.

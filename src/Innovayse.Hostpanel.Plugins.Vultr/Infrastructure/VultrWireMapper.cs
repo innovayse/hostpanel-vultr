@@ -1,13 +1,14 @@
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
 using Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Dtos;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure;
 
 /// <summary>
-/// The one place the platform's JSON shapes become Domain types. A member the plugin cannot do without (an
-/// instance's id or plan) that is missing means the answer is not the platform's, and is thrown instead of guessed.
+/// The one place the platform's JSON shapes become Domain types. A member the plugin cannot do without (an instance's
+/// id or plan) that is missing means the answer is not the platform's, and is thrown instead of guessed.
 /// </summary>
 internal static class VultrWireMapper
 {
@@ -23,7 +24,9 @@ internal static class VultrWireMapper
     {
         if (wire is null || !VultrReferences.TryParse(wire.Id, out var id) || string.IsNullOrEmpty(wire.Plan))
         {
-            throw new VultrApiException("the answer holds an instance without an id or a plan");
+            throw new VultrApiException(
+                VultrApiFailureKind.Unexpected,
+                "the answer holds an instance without an id or a plan");
         }
 
         return new VultrInstance(
@@ -57,16 +60,17 @@ internal static class VultrWireMapper
     }
 
     /// <summary>
-    /// Maps a plan, leaving it out when the platform says it is not offered in the region.
+    /// Maps a plan, leaving it out unless the platform lists the region among the ones that offer it. A plan that names
+    /// no regions is not offered anywhere.
     /// </summary>
     /// <param name="wire">The plan.</param>
     /// <param name="region">The id of the region the plan must be offered in.</param>
     /// <returns>
-    /// The plan, or <see langword="null"/> for a plan without an id or one the region does not offer.
+    /// The plan, or <see langword="null"/> for a plan without an id or one the region is not listed for.
     /// </returns>
     public static VirtualServerPlan? ToPlan(VultrPlanWire wire, string region)
     {
-        if (string.IsNullOrEmpty(wire.Id) || (wire.Locations is { } locations && !locations.Contains(region)))
+        if (string.IsNullOrEmpty(wire.Id) || wire.Locations is not { } locations || !locations.Contains(region))
         {
             return null;
         }
@@ -135,9 +139,19 @@ internal static class VultrWireMapper
     /// </summary>
     /// <param name="meta">The paging information of a page, or <see langword="null"/>.</param>
     /// <returns>The cursor, or <see langword="null"/> on the last page.</returns>
+    /// <exception cref="VultrApiException">The cursor is not one the plugin can send back.</exception>
     private static string? NextCursor(VultrMetaWire? meta)
     {
         var next = meta?.Links?.Next;
-        return string.IsNullOrEmpty(next) ? null : next;
+        if (string.IsNullOrEmpty(next))
+        {
+            return null;
+        }
+
+        return VultrPaging.IsValidCursor(next)
+            ? next
+            : throw new VultrApiException(
+                VultrApiFailureKind.Unexpected,
+                "the answer holds a cursor the plugin cannot send back");
     }
 }

@@ -4,8 +4,8 @@ using System.Text.Json;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 
 /// <summary>
-/// The files of the repository the tests read as they are written there, and the reading of an image header. It is
-/// the one place that finds the repository root, reads the manifest and measures a WebP picture.
+/// The files of the repository the tests read as they are written there, and the reading of an image header. It is the
+/// one place that finds the repository root, reads the manifest and measures a WebP picture.
 /// </summary>
 internal static class RepositoryFiles
 {
@@ -79,8 +79,8 @@ internal static class RepositoryFiles
     /// </summary>
     /// <param name="bytes">The file content.</param>
     /// <returns>
-    /// The width and height, or <see langword="null"/> when the content is not a lossy, lossless or extended
-    /// WebP image.
+    /// The width and height, or <see langword="null"/> when the content is not a lossy, lossless or extended WebP
+    /// image.
     /// </returns>
     public static (int Width, int Height)? ReadWebpSize(byte[] bytes)
     {

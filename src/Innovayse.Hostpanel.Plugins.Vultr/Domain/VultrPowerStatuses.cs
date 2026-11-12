@@ -3,8 +3,8 @@ using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Domain;
 
 /// <summary>
-/// Reads the <c>power_status</c> words of a Vultr instance. A word is matched by its exact name; nothing else
-/// is accepted.
+/// Reads the <c>power_status</c> words of a Vultr instance. A word is matched by its exact name; nothing else is
+/// accepted.
 /// </summary>
 public static class VultrPowerStatuses
 {

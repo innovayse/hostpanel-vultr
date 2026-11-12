@@ -39,6 +39,17 @@ creates the plugin and the plugin has to compose itself. `Architecture/LayerDepe
 
 - **Never carry the host's assemblies.** The SDK is referenced with `ExcludeAssets="runtime"`: the host already loads it.
 - **Reach the platform only through `IPanelTransport`.** The plugin never creates its own `HttpClient`.
+- **The key goes only to the API's own host and port**, `api.vultr.com` on 443. A server record that names another host or
+  port gets no endpoint. An answer that finally came from another address, and a redirect, are thrown.
+- **A transport fault is wrapped, never passed on.** Infrastructure turns every `HttpRequestException` and `IOException` into
+  a `VultrApiException` of kind `Unreachable` without the inner exception, because the message of a fault names the host
+  and the port. Every unknown outcome is a `VultrApiException` with a kind (`RateLimited`, `ServerError`, `Unreachable`,
+  `TimedOut`, `Unsettled`, `Unexpected`), and Application catches that type only.
+- **JSON is read exactly**: plain `JsonSerializerOptions`, member names in their own case, numbers from numbers only.
+- **Time is the injected `TimeProvider`**: the deadline of a call, the pause between two reads and the total time of a wait
+  (90 seconds, 180 for a create, reads included). Tests move a fake clock and wait for nothing.
+- **The root password is returned once.** Vultr generates it and the SDK has no value for "password unknown", so a repeated
+  create answers `AlreadyApplied` without one; a rebuild without a password is refused with `Other`.
 - **Never log or report the API key or a root password, and never put one in an address.** The key travels only in the
   authorization header.
 - **Refusals, missing servers and unsupported operations are outcomes**, never exceptions. Throw only when the result is

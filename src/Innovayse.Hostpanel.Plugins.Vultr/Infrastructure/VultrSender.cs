@@ -1,9 +1,9 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
 using Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Dtos;
@@ -14,10 +14,12 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure;
 /// <summary>
 /// Sends one call on the client the host's transport provides and reads its answer, within the limits of
 /// <see cref="VultrLimits"/>. A success is the JSON the caller asked for. An error answer is decided from its HTTP
-/// status and the status its body repeats alone (<see cref="VultrErrors.Classify"/>): a clear, final refusal comes
-/// back as a failure, everything else (a rate limit, a server error, any other client error, a body that is not the
-/// platform's JSON, an answer that is too large or too slow) is thrown. It logs the label of the call and the HTTP
-/// status, and nothing the platform said.
+/// status and the status its body repeats alone (<see cref="VultrErrors.Classify"/>): a clear, final refusal comes back
+/// as a failure, everything else (a rate limit, a server error, any other client error, a redirect, an answer from
+/// another address, a body that is not the platform's JSON, an answer that is too large or too slow, a platform that
+/// cannot be reached) is thrown as a <see cref="VultrApiException"/> that has a kind and no inner exception, because
+/// the message of a transport fault holds the host and the port. It logs the label of the call and the HTTP status, and
+/// nothing the platform said.
 /// </summary>
 internal sealed class VultrSender
 {
@@ -30,11 +32,6 @@ internal sealed class VultrSender
     /// The size of the pieces an answer is read in, in bytes.
     /// </summary>
     private const int ChunkBytes = 16 * 1024;
-
-    /// <summary>
-    /// How the plugin reads and writes JSON; the wire names are pinned on the Wire records.
-    /// </summary>
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>
     /// The client from the host's transport; the host owns its connection pool.
@@ -57,18 +54,25 @@ internal sealed class VultrSender
     private readonly VultrLimits _limits;
 
     /// <summary>
+    /// The clock the deadline of a call is measured on, so a test does not wait.
+    /// </summary>
+    private readonly TimeProvider _time;
+
+    /// <summary>
     /// Initializes the sender.
     /// </summary>
     /// <param name="http">The client created by the host's transport for this operation.</param>
     /// <param name="endpoint">Where the API answers and the key to sign with.</param>
     /// <param name="logger">Structured logger.</param>
     /// <param name="limits">How much of an answer is read and for how long.</param>
-    public VultrSender(HttpClient http, VultrEndpoint endpoint, ILogger logger, VultrLimits limits)
+    /// <param name="time">The clock the deadline of a call is measured on.</param>
+    public VultrSender(HttpClient http, VultrEndpoint endpoint, ILogger logger, VultrLimits limits, TimeProvider time)
     {
         _http = http;
         _endpoint = endpoint;
         _logger = logger;
         _limits = limits;
+        _time = time;
     }
 
     /// <summary>
@@ -110,7 +114,7 @@ internal sealed class VultrSender
     {
         try
         {
-            return JsonSerializer.Deserialize<VultrErrorWire>(text, Json)?.Status;
+            return JsonSerializer.Deserialize<VultrErrorWire>(text, VultrJson.Options)?.Status;
         }
         catch (JsonException)
         {
@@ -131,13 +135,67 @@ internal sealed class VultrSender
     {
         try
         {
-            return JsonSerializer.Deserialize<TWire>(reply.Text, Json)
-                ?? throw new VultrApiException(call.Operation, reply.Status, "the answer is empty");
+            return JsonSerializer.Deserialize<TWire>(reply.Text, VultrJson.Options)
+                ?? throw new VultrApiException(
+                    VultrApiFailureKind.Unexpected,
+                    call.Operation,
+                    reply.Status,
+                    "the answer is empty");
         }
         catch (JsonException)
         {
-            throw new VultrApiException(call.Operation, reply.Status, "the answer is not the expected JSON");
+            throw new VultrApiException(
+                VultrApiFailureKind.Unexpected,
+                call.Operation,
+                reply.Status,
+                "the answer is not the expected JSON");
         }
+    }
+
+    /// <summary>
+    /// Makes sure an answer came from the API's own address and is not a redirect. The transport the host provides may
+    /// follow redirects, so the address the answer finally came from is checked, and a redirect that was not followed
+    /// leaves the outcome unknown.
+    /// </summary>
+    /// <param name="call">The call it answers.</param>
+    /// <param name="message">The request that was sent.</param>
+    /// <param name="response">The answer, whose headers have been read.</param>
+    /// <exception cref="VultrApiException">The answer came from another address, or is a redirect.</exception>
+    private static void RequireApiAnswer(VultrCall call, HttpRequestMessage message, HttpResponseMessage response)
+    {
+        var answeredFrom = response.RequestMessage?.RequestUri ?? message.RequestUri;
+        if (answeredFrom is null || !VultrEndpoint.IsApiAddress(answeredFrom))
+        {
+            throw new VultrApiException(
+                VultrApiFailureKind.Unexpected,
+                call.Operation,
+                response.StatusCode,
+                "the answer did not come from the platform's address");
+        }
+
+        if (response.StatusCode is >= HttpStatusCode.MultipleChoices and < HttpStatusCode.BadRequest)
+        {
+            throw new VultrApiException(
+                VultrApiFailureKind.Unexpected,
+                call.Operation,
+                response.StatusCode,
+                "the platform answered with a redirect");
+        }
+    }
+
+    /// <summary>
+    /// Builds the exception for an answer that is larger than the limit.
+    /// </summary>
+    /// <param name="call">The call it answers.</param>
+    /// <param name="status">The HTTP status of the answer.</param>
+    /// <returns>The exception.</returns>
+    private static VultrApiException TooLarge(VultrCall call, HttpStatusCode status)
+    {
+        return new VultrApiException(
+            VultrApiFailureKind.Unexpected,
+            call.Operation,
+            status,
+            "the answer is larger than the plugin reads");
     }
 
     /// <summary>
@@ -147,20 +205,22 @@ internal sealed class VultrSender
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The answer of a success, or a clear, final refusal.</returns>
     /// <exception cref="VultrApiException">
-    /// The answer is not a clear refusal, is too large, or is not complete within the deadline.
+    /// The answer is not a clear refusal, comes from another address, is too large, is not complete within the
+    /// deadline, or the platform could not be reached.
     /// </exception>
     private async Task<VultrResult<VultrReply>> ExchangeAsync(VultrCall call, CancellationToken ct)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(_limits.Deadline);
+        using var deadline = new CancellationTokenSource(_limits.Deadline, _time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         try
         {
             using var message = BuildMessage(call);
             using var response = await _http.SendAsync(
                 message,
                 HttpCompletionOption.ResponseHeadersRead,
-                deadline.Token);
-            var text = await ReadBoundedAsync(call, response, deadline.Token);
+                linked.Token);
+            RequireApiAnswer(call, message, response);
+            var text = await ReadBoundedAsync(call, response, linked.Token);
             if (response.IsSuccessStatusCode)
             {
                 return VultrResult<VultrReply>.Accept(new VultrReply(response.StatusCode, text));
@@ -175,11 +235,26 @@ internal sealed class VultrSender
                 return VultrResult<VultrReply>.Fail(failure);
             }
 
-            throw new VultrApiException(call.Operation, response.StatusCode, "unexpected answer");
+            throw new VultrApiException(
+                VultrErrors.KindOf(response.StatusCode),
+                call.Operation,
+                response.StatusCode,
+                "unexpected answer");
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new VultrApiException(call.Operation, "the platform did not answer within the deadline");
+            throw new VultrApiException(
+                VultrApiFailureKind.TimedOut,
+                call.Operation,
+                "the platform did not answer within the deadline");
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException)
+        {
+            // The message and the inner exceptions of a transport fault name the host and the port: none is kept.
+            throw new VultrApiException(
+                VultrApiFailureKind.Unreachable,
+                call.Operation,
+                "the platform could not be reached");
         }
     }
 
@@ -195,7 +270,7 @@ internal sealed class VultrSender
         message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(JsonMediaType));
         if (call.Body is { } body)
         {
-            message.Content = JsonContent.Create(body, body.GetType(), null, Json);
+            message.Content = new StringContent(body, Encoding.UTF8, JsonMediaType);
         }
 
         return message;
@@ -232,16 +307,5 @@ internal sealed class VultrSender
         }
 
         return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
-    }
-
-    /// <summary>
-    /// Builds the exception for an answer that is larger than the limit.
-    /// </summary>
-    /// <param name="call">The call it answers.</param>
-    /// <param name="status">The HTTP status of the answer.</param>
-    /// <returns>The exception.</returns>
-    private static VultrApiException TooLarge(VultrCall call, HttpStatusCode status)
-    {
-        return new VultrApiException(call.Operation, status, "the answer is larger than the plugin reads");
     }
 }

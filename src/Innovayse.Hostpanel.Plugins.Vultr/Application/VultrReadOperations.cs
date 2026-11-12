@@ -10,8 +10,8 @@ using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Application;
 
 /// <summary>
-/// The reads: usage, console, the plan and image lists, the instance listing and the connection test. None of
-/// them changes an instance.
+/// The reads: usage, console, the plan and image lists, the instance listing and the connection test. None of them
+/// changes an instance.
 /// </summary>
 internal sealed class VultrReadOperations
 {
@@ -30,14 +30,15 @@ internal sealed class VultrReadOperations
     }
 
     /// <summary>
-    /// Reads the figures the platform reports for an instance: the power state, the memory and disk of the plan,
-    /// and the traffic the plan allows in a month. The plugin reads no processor load, no memory or disk in use and
-    /// no traffic used from the answer for one instance, so those figures are absent.
+    /// Reads the figures the platform reports for an instance: the power state, the memory and disk of the plan, and
+    /// the traffic the plan allows in a month. The plugin reads no processor load, no memory or disk in use and no
+    /// traffic used from the answer for one instance, so those figures are absent.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="service">The service and its instance.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The figures, or <c>NotFound</c>.</returns>
+    /// <exception cref="VultrApiException">The platform answered something that leaves the outcome unknown.</exception>
     public async Task<ValueResult<VirtualServerUsage, PanelRefusalReason>> UsageAsync(
         IVultrApi api,
         PanelService service,
@@ -64,13 +65,14 @@ internal sealed class VultrReadOperations
     }
 
     /// <summary>
-    /// Answers a console request. The plugin has no call that opens a console session, so an instance the account
-    /// holds is answered <c>NotSupported</c>.
+    /// Answers a console request. The plugin has no call that opens a console session, so an instance the account holds
+    /// is answered <c>NotSupported</c>.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="service">The service and its instance.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns><c>NotFound</c> for an instance the account does not hold, otherwise <c>NotSupported</c>.</returns>
+    /// <exception cref="VultrApiException">The platform answered something that leaves the outcome unknown.</exception>
     public async Task<ValueResult<VirtualServerConsole, PanelRefusalReason>> ConsoleAsync(
         IVultrApi api,
         PanelService service,
@@ -88,6 +90,7 @@ internal sealed class VultrReadOperations
     /// <param name="api">The client of the account.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Every image once, or a refusal.</returns>
+    /// <exception cref="VultrApiException">The platform answered something that leaves the outcome unknown.</exception>
     public async Task<ValueResult<IReadOnlyList<VirtualServerImage>, PanelRefusalReason>> ListImagesAsync(
         IVultrApi api,
         CancellationToken ct)
@@ -107,6 +110,7 @@ internal sealed class VultrReadOperations
     /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Every plan once, <c>Other</c> when the settings hold no usable region, or a refusal.</returns>
+    /// <exception cref="VultrApiException">The platform answered something that leaves the outcome unknown.</exception>
     public async Task<ValueResult<IReadOnlyList<VirtualServerPlan>, PanelRefusalReason>> ListPlansAsync(
         IVultrApi api,
         string? region,
@@ -124,19 +128,22 @@ internal sealed class VultrReadOperations
     }
 
     /// <summary>
-    /// Lists one page of the instances of the account. The cursor is the one Vultr handed out with the previous
-    /// page, so a listing that follows the cursors to the end sees every instance that exists throughout it.
+    /// Lists one page of the instances of the account. The cursor is the one Vultr handed out with the previous page,
+    /// so a listing that follows the cursors to the end sees every instance that exists throughout it.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="cursor">The cursor of the previous page, or <see langword="null"/> for the first page.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>The page, or a refusal.</returns>
-    /// <exception cref="ArgumentException"><paramref name="cursor"/> cannot be a cursor this plugin issued.</exception>
+    /// <returns>
+    /// The page, or a refusal: <c>Other</c> for a cursor that cannot be one this plugin handed out, which is refused
+    /// before any request is sent.
+    /// </returns>
+    /// <exception cref="VultrApiException">The platform answered something that leaves the outcome unknown.</exception>
     public async Task<PanelAccountListResult> ListServersAsync(IVultrApi api, string? cursor, CancellationToken ct)
     {
         if (cursor is not null && !VultrPaging.IsValidCursor(cursor))
         {
-            throw new ArgumentException("The cursor is not one this plugin issued.", nameof(cursor));
+            return PanelAccountListResult.Refused(PanelRefusalReason.Other);
         }
 
         var listed = await api.ListInstancesAsync(cursor, ct);
@@ -179,19 +186,10 @@ internal sealed class VultrReadOperations
                 _ => PanelConnectionTestResult.Failed(PanelConnectionOutcome.Unreachable),
             };
         }
-        catch (Exception exception) when (IsUnreachable(exception) && !ct.IsCancellationRequested)
+        catch (VultrApiException)
         {
+            // Every transport fault, deadline and unusable answer is a VultrApiException: it is the answer asked for.
             return PanelConnectionTestResult.Failed(PanelConnectionOutcome.Unreachable);
         }
-    }
-
-    /// <summary>
-    /// Tells whether an exception means the platform could not be reached or did not answer usably.
-    /// </summary>
-    /// <param name="exception">The exception.</param>
-    /// <returns><see langword="true"/> for a failed connection, an unusable answer or a deadline.</returns>
-    private static bool IsUnreachable(Exception exception)
-    {
-        return exception is HttpRequestException or VultrApiException or OperationCanceledException;
     }
 }

@@ -6,11 +6,12 @@ using System.Text.Json;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 
 /// <summary>
-/// A small Vultr API written from its documentation: instances, plans and operating systems, kept in memory, with
-/// the key check and the error shape the plugin depends on. It records every request. A test can force any answer
-/// through <see cref="Override"/>. A change takes effect at once and is shown to the first
-/// <see cref="ActionPolls"/> reads of the instance as the state from before it, which is how the plugin is made
-/// to wait.
+/// A small Vultr API written from its documentation: instances, plans and operating systems, kept in memory, with the
+/// key check and the error shape the plugin depends on. It records every request. A test can force any answer or fault
+/// through <see cref="Override"/>, or make the platform never answer with <see cref="Stalled"/>. A change takes effect
+/// at once and is shown to the first <see cref="ActionPolls"/> reads of the instance as the state from before it, which
+/// is how the plugin is made to wait. A reinstall and a system change are shown, for the first <see cref="StaleReads"/>
+/// reads, as the instance was before the call at all.
 /// </summary>
 internal sealed class FakeVultr : HttpMessageHandler
 {
@@ -35,7 +36,7 @@ internal sealed class FakeVultr : HttpMessageHandler
     private const string CursorPrefix = "cur";
 
     /// <summary>
-    /// The plans the fake offers: one is offered in a single region and one is listed twice.
+    /// The plans the fake offers: one is offered in a single region, one is listed twice and one names no region.
     /// </summary>
     private static readonly FakePlan[] Plans =
     [
@@ -44,6 +45,7 @@ internal sealed class FakeVultr : HttpMessageHandler
         new("vc2-4c-8gb", 4, 8192, 160, ["ewr", "fra"]),
         new("vc2-1c-512mb", 1, 512, 10, ["fra"]),
         new("vc2-1c-1gb", 1, 1024, 25, ["ewr", "fra"]),
+        new("vc2-2c-2gb", 2, 2048, 55, null),
     ];
 
     /// <summary>
@@ -81,6 +83,24 @@ internal sealed class FakeVultr : HttpMessageHandler
     public int ActionPolls { get; set; } = 1;
 
     /// <summary>
+    /// Gets or sets how many reads right after a reinstall or a system change still show the instance as it was before
+    /// the call, up, running and unchanged; zero shows the change under way at once.
+    /// </summary>
+    public int StaleReads { get; set; } = 1;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the answers of a create, a reinstall and a system change leave out the
+    /// generated root password.
+    /// </summary>
+    public bool OmitPassword { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the fake accepts every request and never answers it, until the caller
+    /// gives up.
+    /// </summary>
+    public bool Stalled { get; set; }
+
+    /// <summary>
     /// Gets or sets the most items the fake puts on a page, whatever the request asks for.
     /// </summary>
     public int PageLimit { get; set; } = 100;
@@ -91,8 +111,8 @@ internal sealed class FakeVultr : HttpMessageHandler
     public bool IgnoreLabelFilter { get; set; }
 
     /// <summary>
-    /// Gets or sets a function that may answer a request in place of the fake, or return <see langword="null"/> to
-    /// let it through.
+    /// Gets or sets a function that may answer a request in place of the fake, or return <see langword="null"/> to let
+    /// it through.
     /// </summary>
     public Func<RecordedRequest, HttpResponseMessage?>? Override { get; set; }
 
@@ -211,6 +231,11 @@ internal sealed class FakeVultr : HttpMessageHandler
             return forced;
         }
 
+        if (Stalled)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+
         if (recorded.Authorization != "Bearer " + AcceptedKey)
         {
             return Error(HttpStatusCode.Unauthorized);
@@ -295,14 +320,19 @@ internal sealed class FakeVultr : HttpMessageHandler
     /// <returns>The description as the API gives it.</returns>
     private static Dictionary<string, object?> PlanJson(FakePlan plan)
     {
-        return new Dictionary<string, object?>
+        var json = new Dictionary<string, object?>
         {
             ["id"] = plan.Id,
             ["vcpu_count"] = plan.Cpu,
             ["ram"] = plan.RamMegabytes,
             ["disk"] = plan.DiskGigabytes,
-            ["locations"] = plan.Locations,
         };
+        if (plan.Locations is { } locations)
+        {
+            json["locations"] = locations;
+        }
+
+        return json;
     }
 
     /// <summary>
@@ -427,7 +457,7 @@ internal sealed class FakeVultr : HttpMessageHandler
         }
 
         var state = instance.Peek();
-        instance.Pending = Math.Max(0, instance.Pending - 1);
+        instance.Consume();
         return Envelope(HttpStatusCode.OK, instance, state, false);
     }
 
@@ -444,7 +474,7 @@ internal sealed class FakeVultr : HttpMessageHandler
         var region = root.GetProperty("region").GetString() ?? string.Empty;
         var osId = root.GetProperty("os_id").GetInt32();
         var plan = Plans.FirstOrDefault(candidate => candidate.Id == planId);
-        if (plan is null || !plan.Locations.Contains(region) || Systems.All(system => system.Id != osId))
+        if (plan is null || plan.Locations?.Contains(region) != true || Systems.All(system => system.Id != osId))
         {
             return Error(HttpStatusCode.BadRequest);
         }
@@ -461,7 +491,7 @@ internal sealed class FakeVultr : HttpMessageHandler
             .ToList();
         instance.Shown = new FakeState("pending", "running", "none", planId, osId, "0.0.0.0");
         instance.Pending = ActionPolls;
-        return Envelope(HttpStatusCode.Accepted, instance, instance.Peek(), true);
+        return Envelope(HttpStatusCode.Accepted, instance, instance.Peek(), !OmitPassword);
     }
 
     /// <summary>
@@ -500,12 +530,14 @@ internal sealed class FakeVultr : HttpMessageHandler
         var system = false;
         if (root.TryGetProperty("os_id", out var osElement))
         {
+            var before = instance.Snapshot();
             instance.Change(ActionPolls, () => instance.OsId = osElement.GetInt32());
             instance.Shown = instance.Shown! with { Server = "installingbooting" };
+            ShowBefore(instance, before);
             system = true;
         }
 
-        return Envelope(HttpStatusCode.Accepted, instance, instance.Peek(), system);
+        return Envelope(HttpStatusCode.Accepted, instance, instance.Peek(), system && !OmitPassword);
     }
 
     /// <summary>
@@ -517,6 +549,17 @@ internal sealed class FakeVultr : HttpMessageHandler
     {
         instance.DeleteReads = ActionPolls;
         return new HttpResponseMessage(HttpStatusCode.NoContent);
+    }
+
+    /// <summary>
+    /// Makes the first reads after a reinstall or a system change show the instance as it was before the call.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <param name="before">The state from before the call.</param>
+    private void ShowBefore(FakeInstance instance, FakeState before)
+    {
+        instance.Before = before;
+        instance.StaleReads = StaleReads;
     }
 
     /// <summary>
@@ -538,9 +581,11 @@ internal sealed class FakeVultr : HttpMessageHandler
             case "reboot":
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
             case "reinstall":
+                var before = instance.Snapshot();
                 instance.Change(ActionPolls, () => instance.Server = "ok");
                 instance.Shown = instance.Shown! with { Server = "installingbooting" };
-                return Envelope(HttpStatusCode.Accepted, instance, instance.Peek(), true);
+                ShowBefore(instance, before);
+                return Envelope(HttpStatusCode.Accepted, instance, instance.Peek(), !OmitPassword);
             default:
                 return Error(HttpStatusCode.NotFound);
         }

@@ -1,8 +1,8 @@
 namespace Innovayse.Hostpanel.Plugins.Vultr.Domain;
 
 /// <summary>
-/// Converts the sizes Vultr reports, memory in megabytes and disk and traffic in gigabytes, into bytes, the unit of
-/// the host. A megabyte is 1024 * 1024 bytes and a gigabyte is 1024 * 1024 * 1024 bytes.
+/// Converts the sizes Vultr reports, memory in megabytes and disk and traffic in gigabytes, into bytes, the unit of the
+/// host. A megabyte is 1024 * 1024 bytes and a gigabyte is 1024 * 1024 * 1024 bytes.
 /// </summary>
 public static class VultrSizes
 {

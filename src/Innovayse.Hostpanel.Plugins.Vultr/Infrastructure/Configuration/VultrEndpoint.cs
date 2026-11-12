@@ -5,9 +5,12 @@ using Innovayse.Hostpanel.Plugins.Vultr.Domain;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Configuration;
 
 /// <summary>
-/// Where the Vultr API answers and the API key the plugin signs its requests with. The key goes only in the
-/// authorization header, never in an address, and never appears in <see cref="ToString"/>. The plugin sends a key
-/// over HTTPS only: a server saved without SSL gets no endpoint, so the key can never travel in clear text.
+/// Where the Vultr API answers and the API key the plugin signs its requests with. The API has one address,
+/// <see cref="VultrConnectionDefaults.Host"/> over HTTPS on port <see cref="VultrConnectionDefaults.Port"/>, and the
+/// plugin sends a key nowhere else: a server record that names another host or port gets no endpoint, so a saved record
+/// can never steer the key to a stranger. The key goes only in the authorization header, never in an address, and never
+/// appears in <see cref="ToString"/>. A server saved without SSL gets no endpoint either, so the key can never travel
+/// in clear text.
 /// </summary>
 public sealed class VultrEndpoint
 {
@@ -17,6 +20,22 @@ public sealed class VultrEndpoint
     private const string BearerScheme = "Bearer";
 
     /// <summary>
+    /// The separator between two query arguments.
+    /// </summary>
+    private const string ArgumentSeparator = "&";
+
+    /// <summary>
+    /// The separator between the name and the value of a query argument.
+    /// </summary>
+    private const string ValueSeparator = "=";
+
+    /// <summary>
+    /// The address of the API: the one host, HTTPS, the standard port.
+    /// </summary>
+    private static readonly Uri ApiAddress =
+        new UriBuilder(Uri.UriSchemeHttps, VultrConnectionDefaults.Host, VultrConnectionDefaults.Port).Uri;
+
+    /// <summary>
     /// The API key, kept private so only the header builder can read it.
     /// </summary>
     private readonly string _key;
@@ -24,18 +43,16 @@ public sealed class VultrEndpoint
     /// <summary>
     /// Initializes the endpoint.
     /// </summary>
-    /// <param name="baseAddress">The address of the API, ending at its root.</param>
     /// <param name="key">The API key.</param>
-    private VultrEndpoint(Uri baseAddress, string key)
+    private VultrEndpoint(string key)
     {
-        BaseAddress = baseAddress;
         _key = key;
     }
 
     /// <summary>
     /// Gets the address of the API, ending at its root.
     /// </summary>
-    public Uri BaseAddress { get; }
+    public Uri BaseAddress => ApiAddress;
 
     /// <summary>
     /// Builds the endpoint of a server the host saved.
@@ -44,8 +61,8 @@ public sealed class VultrEndpoint
     /// The server: host name, optional port, the SSL setting and the API token that holds the key.
     /// </param>
     /// <returns>
-    /// The endpoint, or <see langword="null"/> when there is no key, the key holds a space or a control character,
-    /// the server is not saved with SSL, or the host name or the port cannot be used.
+    /// The endpoint, or <see langword="null"/> when there is no key, the key holds a space or a control character, the
+    /// server is not saved with SSL, or the host name or the port is not the API's.
     /// </returns>
     public static VultrEndpoint? TryCreate(PanelServerConnection server)
     {
@@ -54,19 +71,19 @@ public sealed class VultrEndpoint
             return null;
         }
 
-        if (string.IsNullOrWhiteSpace(server.Hostname) || Uri.CheckHostName(server.Hostname) == UriHostNameType.Unknown)
-        {
-            return null;
-        }
+        return IsApiServer(server) ? new VultrEndpoint(server.ApiToken) : null;
+    }
 
-        var port = server.Port ?? VultrConnectionDefaults.Port;
-        if (port is < VultrConnectionDefaults.MinPort or > VultrConnectionDefaults.MaxPort)
-        {
-            return null;
-        }
-
-        var baseAddress = new UriBuilder(Uri.UriSchemeHttps, server.Hostname, port).Uri;
-        return new VultrEndpoint(baseAddress, server.ApiToken);
+    /// <summary>
+    /// Tells whether an address is on the API's host and port, which is what a call may be answered from.
+    /// </summary>
+    /// <param name="address">The address a request was finally sent to.</param>
+    /// <returns><see langword="true"/> for an HTTPS address of the API's host and port.</returns>
+    public static bool IsApiAddress(Uri address)
+    {
+        return address.Scheme == Uri.UriSchemeHttps
+            && address.Port == ApiAddress.Port
+            && string.Equals(address.Host, ApiAddress.Host, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -78,8 +95,8 @@ public sealed class VultrEndpoint
     public Uri Resolve(string path, IEnumerable<KeyValuePair<string, string>> query)
     {
         var text = string.Join(
-            "&",
-            query.Select(pair => Uri.EscapeDataString(pair.Key) + "=" + Uri.EscapeDataString(pair.Value)));
+            ArgumentSeparator,
+            query.Select(pair => Uri.EscapeDataString(pair.Key) + ValueSeparator + Uri.EscapeDataString(pair.Value)));
         return new UriBuilder(BaseAddress) { Path = $"/{VultrPaths.Version}/{path}", Query = text }.Uri;
     }
 
@@ -99,6 +116,18 @@ public sealed class VultrEndpoint
     public override string ToString()
     {
         return $"VultrEndpoint {{ BaseAddress = {BaseAddress}, Key = *** }}";
+    }
+
+    /// <summary>
+    /// Tells whether a saved server names the API: its host name, and no port or the standard one.
+    /// </summary>
+    /// <param name="server">The server.</param>
+    /// <returns><see langword="true"/> when requests to the server would reach the API and nothing else.</returns>
+    private static bool IsApiServer(PanelServerConnection server)
+    {
+        var host = server.Hostname;
+        var isApiHost = string.Equals(host, VultrConnectionDefaults.Host, StringComparison.OrdinalIgnoreCase);
+        return isApiHost && (server.Port is null || server.Port == VultrConnectionDefaults.Port);
     }
 
     /// <summary>

@@ -22,8 +22,8 @@ public sealed class VultrSystemFamiliesTests
     }
 
     /// <summary>
-    /// An operating system family, a missing family and a word that only looks like an excluded one are
-    /// installable, because the words are matched by exact name.
+    /// An operating system family, a missing family and a word that only looks like an excluded one are installable,
+    /// because the words are matched by exact name.
     /// </summary>
     /// <param name="family">The family word.</param>
     [Theory]

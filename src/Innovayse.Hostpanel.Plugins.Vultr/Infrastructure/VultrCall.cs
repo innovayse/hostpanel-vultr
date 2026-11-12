@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure;
 
 /// <summary>
@@ -9,13 +11,13 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure;
 /// </param>
 /// <param name="Path">The path below the version segment.</param>
 /// <param name="Query">The query arguments in clear text.</param>
-/// <param name="Body">The object sent as the JSON body, or <see langword="null"/> for none.</param>
+/// <param name="Body">The JSON text sent as the body, or <see langword="null"/> for none.</param>
 internal sealed record VultrCall(
     HttpMethod Method,
     string Operation,
     string Path,
     IReadOnlyList<KeyValuePair<string, string>> Query,
-    object? Body)
+    string? Body)
 {
     /// <summary>
     /// Describes a read.
@@ -30,27 +32,42 @@ internal sealed record VultrCall(
     }
 
     /// <summary>
-    /// Describes a call that starts something.
+    /// Describes a call that starts something and sends no body.
     /// </summary>
     /// <param name="operation">The label of the call.</param>
     /// <param name="path">The path below the version segment.</param>
-    /// <param name="body">The JSON body, or <see langword="null"/> for none.</param>
     /// <returns>The call.</returns>
-    public static VultrCall Post(string operation, string path, object? body)
+    public static VultrCall Post(string operation, string path)
     {
-        return new VultrCall(HttpMethod.Post, operation, path, [], body);
+        return new VultrCall(HttpMethod.Post, operation, path, [], null);
+    }
+
+    /// <summary>
+    /// Describes a call that starts something and sends a body.
+    /// </summary>
+    /// <typeparam name="TBody">The Wire record that describes the body.</typeparam>
+    /// <param name="operation">The label of the call.</param>
+    /// <param name="path">The path below the version segment.</param>
+    /// <param name="body">The body.</param>
+    /// <returns>The call.</returns>
+    public static VultrCall Post<TBody>(string operation, string path, TBody body)
+        where TBody : class
+    {
+        return new VultrCall(HttpMethod.Post, operation, path, [], Serialize(body));
     }
 
     /// <summary>
     /// Describes a call that changes members of something.
     /// </summary>
+    /// <typeparam name="TBody">The Wire record that describes the body.</typeparam>
     /// <param name="operation">The label of the call.</param>
     /// <param name="path">The path below the version segment.</param>
-    /// <param name="body">The JSON body.</param>
+    /// <param name="body">The body.</param>
     /// <returns>The call.</returns>
-    public static VultrCall Patch(string operation, string path, object body)
+    public static VultrCall Patch<TBody>(string operation, string path, TBody body)
+        where TBody : class
     {
-        return new VultrCall(HttpMethod.Patch, operation, path, [], body);
+        return new VultrCall(HttpMethod.Patch, operation, path, [], Serialize(body));
     }
 
     /// <summary>
@@ -62,5 +79,17 @@ internal sealed record VultrCall(
     public static VultrCall Delete(string operation, string path)
     {
         return new VultrCall(HttpMethod.Delete, operation, path, [], null);
+    }
+
+    /// <summary>
+    /// Writes a body as the JSON text the platform reads, by the type the caller names.
+    /// </summary>
+    /// <typeparam name="TBody">The Wire record that describes the body.</typeparam>
+    /// <param name="body">The body.</param>
+    /// <returns>The JSON text.</returns>
+    private static string Serialize<TBody>(TBody body)
+        where TBody : class
+    {
+        return JsonSerializer.Serialize(body, VultrJson.Options);
     }
 }

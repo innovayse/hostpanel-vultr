@@ -4,11 +4,11 @@ using Innovayse.Hostpanel.Plugins.Vultr.Domain;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Application.Interfaces;
 
 /// <summary>
-/// The calls the plugin makes to one Vultr account. Every method returns the value, or a clear, final refusal as
-/// a <see cref="VultrResult"/>; an answer that leaves the outcome unknown (a rate limit, a server error, any other
-/// client error, an answer that is too large or too slow, a state change that does not happen in time) is thrown
-/// as a <see cref="Domain.Exceptions.VultrApiException"/>, as is an unreachable platform. A method that starts a
-/// change returns only after the change has happened.
+/// The calls the plugin makes to one Vultr account. Every method returns the value, or a clear, final refusal as a
+/// <see cref="VultrResult"/>; an answer that leaves the outcome unknown (a rate limit, a server error, any other client
+/// error, an answer that is too large or too slow, a state change that does not happen in time) is thrown as a
+/// <see cref="Domain.Exceptions.VultrApiException"/>, as is an unreachable platform. A method that starts a change
+/// returns only after the change has happened.
 /// </summary>
 public interface IVultrApi
 {
@@ -101,8 +101,8 @@ public interface IVultrApi
     Task<VultrResult> RebootAsync(Guid id, CancellationToken ct);
 
     /// <summary>
-    /// Deletes an instance and waits until the platform no longer holds it. Vultr bills an instance until
-    /// this succeeds.
+    /// Deletes an instance and waits until the platform no longer holds it. Vultr bills an instance until this
+    /// succeeds.
     /// </summary>
     /// <param name="id">The platform's id of the instance.</param>
     /// <param name="ct">Cancellation token.</param>

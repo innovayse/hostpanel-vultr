@@ -16,10 +16,12 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Tests;
 public sealed class PluginManifestTests
 {
     /// <summary>
-    /// Reads the manifest the way the SDK types describe it: camelCase names, enum names in any case.
+    /// Reads the manifest the way the SDK types describe it: camelCase names matched exactly, numbers read from numbers
+    /// only, enum names in any case.
     /// </summary>
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    private static readonly JsonSerializerOptions Options = new()
     {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
@@ -53,8 +55,8 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The manifest promises the virtual server and the listing capabilities, and lists a well formed server module,
-    /// as the host requires.
+    /// The manifest promises the virtual server and the listing capabilities, and lists a well formed server module, as
+    /// the host requires.
     /// </summary>
     [Fact]
     public void Manifest_DeclaresTheVirtualServerCapabilitiesAndAServerModule()
@@ -85,8 +87,8 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The provider has the one public constructor the host activates, and it takes the configuration and the
-    /// transport the host always hands over.
+    /// The provider has the one public constructor the host activates, and it takes the configuration and the transport
+    /// the host always hands over.
     /// </summary>
     [Fact]
     public void Provider_HasOnePublicConstructorThatTakesTheConfigurationAndTheTransport()

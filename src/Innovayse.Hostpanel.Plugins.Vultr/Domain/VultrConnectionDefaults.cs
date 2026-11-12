@@ -1,22 +1,17 @@
 namespace Innovayse.Hostpanel.Plugins.Vultr.Domain;
 
 /// <summary>
-/// The numbers a Vultr API address is built from when the host saved nothing more specific.
+/// Where the Vultr API answers. There is one address, and the plugin sends the API key nowhere else.
 /// </summary>
 public static class VultrConnectionDefaults
 {
     /// <summary>
-    /// The port the API answers on; the host never guesses a port for a plugin.
+    /// The host name of the Vultr API, the only host the plugin talks to.
+    /// </summary>
+    public const string Host = "api.vultr.com";
+
+    /// <summary>
+    /// The port the API answers on, the standard HTTPS port.
     /// </summary>
     public const int Port = 443;
-
-    /// <summary>
-    /// The lowest TCP port an address may carry.
-    /// </summary>
-    public const int MinPort = 1;
-
-    /// <summary>
-    /// The highest TCP port an address may carry.
-    /// </summary>
-    public const int MaxPort = 65535;
 }

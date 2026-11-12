@@ -1,10 +1,10 @@
 namespace Innovayse.Hostpanel.Plugins.Vultr.Domain;
 
 /// <summary>
-/// The rule for an instance name. The plugin sends the name as the label and as the host name of the instance, so
-/// it must be a valid host name. The plugin accepts the lower case subset: dot separated labels of lower case
-/// letters, digits and hyphens, none starting or ending with a hyphen, each at most 63 characters and the whole
-/// name at most 253. Anything else is refused before a request is sent.
+/// The rule for an instance name. The plugin sends the name as the label and as the host name of the instance, so it
+/// must be a valid host name. The plugin accepts the lower case subset: dot separated labels of lower case letters,
+/// digits and hyphens, none starting or ending with a hyphen, each at most 63 characters and the whole name at most
+/// 253. Anything else is refused before a request is sent.
 /// </summary>
 public static class VultrNames
 {

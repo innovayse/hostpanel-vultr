@@ -7,8 +7,8 @@ using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Domain;
 
 /// <summary>
-/// What an error answer of Vultr means: only the HTTP status together with the status the body repeats decides, so
-/// an answer of a proxy in front of the platform is never taken for a refusal.
+/// What an error answer of Vultr means: only the HTTP status together with the status the body repeats decides, so an
+/// answer of a proxy in front of the platform is never taken for a refusal.
 /// </summary>
 public sealed class VultrErrorsTests
 {
@@ -42,8 +42,8 @@ public sealed class VultrErrorsTests
     }
 
     /// <summary>
-    /// A rate limit, a server error and any other client error are never final refusals, even when the body
-    /// repeats them.
+    /// A rate limit, a server error and any other client error are never final refusals, even when the body repeats
+    /// them.
     /// </summary>
     /// <param name="status">The HTTP status.</param>
     [Theory]
@@ -56,6 +56,25 @@ public sealed class VultrErrorsTests
     public void Classify_OtherStatuses_AreNotClassified(HttpStatusCode status)
     {
         Assert.Null(VultrErrors.Classify(status, (int)status));
+    }
+
+    /// <summary>
+    /// An answer that is not a clear refusal is told apart by its status: a rate limit, a server error, or any other
+    /// answer the plugin cannot act on.
+    /// </summary>
+    /// <param name="status">The HTTP status.</param>
+    /// <param name="expected">The kind of failure.</param>
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, VultrApiFailureKind.RateLimited)]
+    [InlineData(HttpStatusCode.InternalServerError, VultrApiFailureKind.ServerError)]
+    [InlineData(HttpStatusCode.BadGateway, VultrApiFailureKind.ServerError)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, VultrApiFailureKind.ServerError)]
+    [InlineData(HttpStatusCode.BadRequest, VultrApiFailureKind.Unexpected)]
+    [InlineData(HttpStatusCode.Conflict, VultrApiFailureKind.Unexpected)]
+    [InlineData(HttpStatusCode.Found, VultrApiFailureKind.Unexpected)]
+    public void KindOf_Status_TellsARateLimitAndAServerErrorApart(HttpStatusCode status, VultrApiFailureKind expected)
+    {
+        Assert.Equal(expected, VultrErrors.KindOf(status));
     }
 
     /// <summary>
@@ -73,6 +92,8 @@ public sealed class VultrErrorsTests
     [Fact]
     public void ToRefusal_NotFound_Throws()
     {
-        Assert.Throws<VultrApiException>(() => VultrErrors.ToRefusal(VultrFailure.NotFound));
+        var thrown = Assert.Throws<VultrApiException>(() => VultrErrors.ToRefusal(VultrFailure.NotFound));
+
+        Assert.Equal(VultrApiFailureKind.Unexpected, thrown.Kind);
     }
 }

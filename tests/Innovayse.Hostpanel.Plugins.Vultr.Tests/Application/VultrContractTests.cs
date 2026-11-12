@@ -155,8 +155,8 @@ public sealed class VultrContractTests
     }
 
     /// <summary>
-    /// Every operation answers NotFound for an instance the platform does not hold, and the terminate
-    /// answers AlreadyApplied.
+    /// Every operation answers NotFound for an instance the platform does not hold, and the terminate answers
+    /// AlreadyApplied.
     /// </summary>
     [Fact]
     public async Task UnknownServer_IsNotFound()

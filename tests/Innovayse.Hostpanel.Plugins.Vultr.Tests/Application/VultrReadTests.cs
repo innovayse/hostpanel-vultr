@@ -2,9 +2,7 @@ using System.Net;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.VirtualServers;
-using Innovayse.Hostpanel.Plugins.Vultr.Application;
 using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
-using Microsoft.Extensions.Configuration;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Application;
 
@@ -180,8 +178,8 @@ public sealed class VultrReadTests
     }
 
     /// <summary>
-    /// A page of the listing names the instances by reference, label, plan and state, and hands on the
-    /// platform's cursor.
+    /// A page of the listing names the instances by reference, label, plan and state, and hands on the platform's
+    /// cursor.
     /// </summary>
     [Fact]
     public async Task ListServers_FirstPage_ListsInstancesWithTheCursorOfTheNext()
@@ -215,21 +213,22 @@ public sealed class VultrReadTests
     }
 
     /// <summary>
-    /// A cursor that cannot be one this plugin handed out is a programming error of the caller and is thrown,
-    /// before any request is sent.
+    /// A cursor that cannot be one this plugin handed out is refused with Other, as an outcome, before any request is
+    /// sent: the result is not unknown, so nothing is thrown.
     /// </summary>
     /// <param name="cursor">The cursor.</param>
     [Theory]
     [InlineData("")]
     [InlineData("a&per_page=500")]
     [InlineData("../instances")]
-    public async Task ListServers_CursorThatCannotBeOurs_Throws(string cursor)
+    public async Task ListServers_CursorThatCannotBeOurs_IsRefusedWithOtherAndSendsNothing(string cursor)
     {
-        await Assert.ThrowsAsync<ArgumentException>(
-            () => Harness.Provider.ListServersAsync(
-                new PanelListAccountsContext(ProviderHarness.Server(), cursor),
-                CancellationToken.None));
+        var result = await Harness.Provider.ListServersAsync(
+            new PanelListAccountsContext(ProviderHarness.Server(), cursor),
+            CancellationToken.None);
 
+        Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
         Assert.Empty(Harness.Cloud.Requests);
     }
 
@@ -265,36 +264,73 @@ public sealed class VultrReadTests
     }
 
     /// <summary>
-    /// A platform that cannot be reached, answers a server error or answers something that is not its JSON is
-    /// unreachable, and the test never throws.
+    /// A platform that cannot be reached, drops the connection in the middle of the answer, answers a rate limit or a
+    /// server error, answers something that is not its JSON, or sends a redirect is unreachable, and the test never
+    /// throws.
     /// </summary>
     /// <param name="mode">How the platform misbehaves.</param>
     [Theory]
     [InlineData("refused")]
+    [InlineData("io")]
+    [InlineData("broken body")]
+    [InlineData("rate limit")]
     [InlineData("error")]
     [InlineData("garbage")]
+    [InlineData("redirect")]
     public async Task TestConnection_PlatformMisbehaves_IsUnreachable(string mode)
     {
-        HttpMessageHandler platform = mode switch
+        Harness.Cloud.Override = _ => mode switch
         {
-            "refused" => new UnreachablePlatform(),
-            "error" => new FakeVultr { Override = _ => FakeVultr.Error(HttpStatusCode.InternalServerError) },
-            _ => new FakeVultr
+            "refused" => throw new HttpRequestException("connection refused by api.vultr.com:443"),
+            "io" => throw new HttpIOException(HttpRequestError.ResponseEnded, "reset by api.vultr.com:443"),
+            "broken body" => new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Override = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>") },
+                Content = new GeneratedContent(GeneratedBody.Breaks),
             },
+            "rate limit" => FakeVultr.Error(HttpStatusCode.TooManyRequests),
+            "error" => FakeVultr.Error(HttpStatusCode.InternalServerError),
+            "redirect" => new HttpResponseMessage(HttpStatusCode.Found),
+            _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>") },
         };
-        var provider = new VultrProvisioningProvider(
-            new ConfigurationBuilder().Build(),
-            Harness.Log,
-            new FakePanelTransport(platform),
-            Harness.Clock);
 
-        var result = await provider.TestServerConnectionAsync(
+        var result = await Harness.Provider.TestServerConnectionAsync(
             new PanelTestConnectionContext(ProviderHarness.Server()),
             CancellationToken.None);
 
         Assert.Equal(PanelConnectionOutcome.Unreachable, result.Outcome);
+    }
+
+    /// <summary>
+    /// A platform that does not answer within the deadline is unreachable, and the test never throws: the deadline runs
+    /// on the clock of the plugin, so the test moves the clock instead of waiting.
+    /// </summary>
+    [Fact]
+    public async Task TestConnection_PlatformThatNeverAnswers_IsUnreachableAtTheDeadline()
+    {
+        Harness.Cloud.Stalled = true;
+        var call = Harness.Provider.TestServerConnectionAsync(
+            new PanelTestConnectionContext(ProviderHarness.Server()),
+            CancellationToken.None);
+
+        Harness.Clock.Advance(TimeSpan.FromSeconds(30));
+        var result = await call;
+
+        Assert.Equal(PanelConnectionOutcome.Unreachable, result.Outcome);
+    }
+
+    /// <summary>
+    /// A caller who cancels the test gets the cancellation, not an unreachable answer.
+    /// </summary>
+    [Fact]
+    public async Task TestConnection_Cancelled_PropagatesTheCancellation()
+    {
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Harness.Provider.TestServerConnectionAsync(
+                new PanelTestConnectionContext(ProviderHarness.Server()),
+                cancelled.Token));
     }
 
     /// <summary>

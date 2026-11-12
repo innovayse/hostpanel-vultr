@@ -11,10 +11,10 @@ using Microsoft.Extensions.Logging;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure;
 
 /// <summary>
-/// Calls one Vultr account over the client the host's transport provides. Reads are GET; every change is a POST,
-/// PATCH or DELETE with a JSON body, so no secret is ever in an address. A call that starts a change returns only
-/// after the change has happened; a clear, final refusal is a failed result, and any other unexpected answer is
-/// thrown (see <see cref="VultrSender"/> and <see cref="VultrWaiter"/>).
+/// Calls one Vultr account over the client the host's transport provides. Reads are GET; every change is a POST, PATCH
+/// or DELETE with a JSON body, so no secret is ever in an address. A call that starts a change returns only after the
+/// change has happened; a clear, final refusal is a failed result, and any other unexpected answer is thrown (see
+/// <see cref="VultrSender"/> and <see cref="VultrWaiter"/>).
 /// </summary>
 internal sealed class VultrApiClient : IVultrApi
 {
@@ -22,6 +22,11 @@ internal sealed class VultrApiClient : IVultrApi
     /// The word that keeps the paid automatic backups of a new instance off.
     /// </summary>
     private const string BackupsDisabled = "disabled";
+
+    /// <summary>
+    /// Whether a new instance gets an IPv6 address; the plugin reports it, so it is always asked for.
+    /// </summary>
+    private const bool Ipv6Enabled = true;
 
     /// <summary>
     /// Sends the calls.
@@ -48,7 +53,7 @@ internal sealed class VultrApiClient : IVultrApi
         ILogger logger,
         VultrLimits limits)
     {
-        _sender = new VultrSender(http, endpoint, logger, limits);
+        _sender = new VultrSender(http, endpoint, logger, limits, time);
         _waiter = new VultrWaiter(GetInstanceAsync, time);
     }
 
@@ -150,7 +155,7 @@ internal sealed class VultrApiClient : IVultrApi
             instance.OsId,
             [VultrTags.ForService(instance.ServiceId)],
             BackupsDisabled,
-            true,
+            Ipv6Enabled,
             userData);
         var call = VultrCall.Post(VultrOperations.CreateInstance, VultrPaths.Instances, body);
         var reply = await _sender.SendAsync<VultrInstanceEnvelopeWire>(call, ct);
@@ -164,7 +169,7 @@ internal sealed class VultrApiClient : IVultrApi
             created.Id,
             VultrOperations.CreateInstance,
             current => current.IsReady,
-            VultrPolling.CreateMaxAttempts,
+            VultrPolling.CreateWait,
             ct);
         return VultrResult<VultrCreatedInstance>.Accept(
             new VultrCreatedInstance(ready, VultrWireMapper.ToPassword(reply.Value.Instance)));
@@ -173,21 +178,21 @@ internal sealed class VultrApiClient : IVultrApi
     /// <inheritdoc/>
     public async Task<VultrResult> StartAsync(Guid id, CancellationToken ct)
     {
-        var call = VultrCall.Post(VultrOperations.Start, VultrPaths.InstanceAction(id, VultrPaths.Start), null);
+        var call = VultrCall.Post(VultrOperations.Start, VultrPaths.InstanceAction(id, VultrPaths.Start));
         return await RunAsync(call, id, instance => instance.PowerStatus == VultrPowerStatus.Running, ct);
     }
 
     /// <inheritdoc/>
     public async Task<VultrResult> HaltAsync(Guid id, CancellationToken ct)
     {
-        var call = VultrCall.Post(VultrOperations.Halt, VultrPaths.InstanceAction(id, VultrPaths.Halt), null);
+        var call = VultrCall.Post(VultrOperations.Halt, VultrPaths.InstanceAction(id, VultrPaths.Halt));
         return await RunAsync(call, id, instance => instance.PowerStatus == VultrPowerStatus.Stopped, ct);
     }
 
     /// <inheritdoc/>
     public Task<VultrResult> RebootAsync(Guid id, CancellationToken ct)
     {
-        var call = VultrCall.Post(VultrOperations.Reboot, VultrPaths.InstanceAction(id, VultrPaths.Reboot), null);
+        var call = VultrCall.Post(VultrOperations.Reboot, VultrPaths.InstanceAction(id, VultrPaths.Reboot));
         return _sender.SendAsync(call, ct);
     }
 
@@ -201,7 +206,7 @@ internal sealed class VultrApiClient : IVultrApi
             return sent;
         }
 
-        await _waiter.WaitUntilGoneAsync(id, VultrOperations.DeleteInstance, VultrPolling.MaxAttempts, ct);
+        await _waiter.WaitUntilGoneAsync(id, VultrOperations.DeleteInstance, VultrPolling.ChangeWait, ct);
         return sent;
     }
 
@@ -223,8 +228,8 @@ internal sealed class VultrApiClient : IVultrApi
     /// <inheritdoc/>
     public Task<VultrResult<VultrRootPassword>> ReinstallAsync(Guid id, CancellationToken ct)
     {
-        var call = VultrCall.Post(VultrOperations.Reinstall, VultrPaths.InstanceAction(id, VultrPaths.Reinstall), null);
-        return RunForPasswordAsync(call, id, instance => instance.IsReady, ct);
+        var call = VultrCall.Post(VultrOperations.Reinstall, VultrPaths.InstanceAction(id, VultrPaths.Reinstall));
+        return RunForPasswordAsync(call, id, instance => !instance.IsReady, instance => instance.IsReady, ct);
     }
 
     /// <inheritdoc/>
@@ -232,7 +237,12 @@ internal sealed class VultrApiClient : IVultrApi
     {
         var body = new VultrSystemChangeWire(osId);
         var call = VultrCall.Patch(VultrOperations.ChangeSystem, VultrPaths.Instance(id), body);
-        return RunForPasswordAsync(call, id, instance => instance.OsId == osId && instance.IsReady, ct);
+        return RunForPasswordAsync(
+            call,
+            id,
+            instance => instance.OsId == osId || !instance.IsReady,
+            instance => instance.OsId == osId && instance.IsReady,
+            ct);
     }
 
     /// <summary>
@@ -285,8 +295,8 @@ internal sealed class VultrApiClient : IVultrApi
     }
 
     /// <summary>
-    /// Reads every page of a list, following the platform's own cursors, for at most
-    /// <see cref="VultrPaging.MaxPages"/> pages.
+    /// Reads every page of a list, following the platform's own cursors, for at most <see cref="VultrPaging.MaxPages"/>
+    /// pages.
     /// </summary>
     /// <typeparam name="TWire">The shape of one page answer.</typeparam>
     /// <typeparam name="TItem">The kind of item the list holds.</typeparam>
@@ -297,8 +307,8 @@ internal sealed class VultrApiClient : IVultrApi
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Every item.</returns>
     /// <exception cref="VultrApiException">
-    /// The list goes on for more than <see cref="VultrPaging.MaxPages"/> pages, or the next cursor does not
-    /// move forward.
+    /// The list goes on for more than <see cref="VultrPaging.MaxPages"/> pages, or the next cursor does not move
+    /// forward.
     /// </exception>
     private async Task<VultrResult<IReadOnlyList<TItem>>> ReadAllAsync<TWire, TItem>(
         string operation,
@@ -329,7 +339,7 @@ internal sealed class VultrApiClient : IVultrApi
 
             if (next == cursor || pages >= VultrPaging.MaxPages)
             {
-                throw new VultrApiException(operation, "the list does not end");
+                throw new VultrApiException(VultrApiFailureKind.Unexpected, operation, "the list does not end");
             }
 
             cursor = next;
@@ -356,22 +366,26 @@ internal sealed class VultrApiClient : IVultrApi
             return sent;
         }
 
-        await _waiter.WaitForAsync(id, call.Operation, reached, VultrPolling.MaxAttempts, ct);
+        await _waiter.WaitForAsync(id, call.Operation, reached, VultrPolling.ChangeWait, ct);
         return sent;
     }
 
     /// <summary>
-    /// Sends a call that reinstalls an instance, takes the root password its answer carries, and waits for the
-    /// instance to show the change.
+    /// Sends a call that reinstalls an instance, takes the root password its answer carries, and waits for the instance
+    /// to show the change. The platform can go on showing the instance as it was for a moment after it accepted the
+    /// call, and that state can already be the wanted one, so the wait accepts the wanted state only after the change
+    /// has been seen to begin.
     /// </summary>
     /// <param name="call">The call.</param>
     /// <param name="id">The platform's id of the instance.</param>
-    /// <param name="reached">Tells whether the instance shows the change.</param>
+    /// <param name="began">Tells whether the instance shows the change has begun.</param>
+    /// <param name="reached">Tells whether the instance shows the change is complete.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The root password the answer carried, or the refusal.</returns>
     private async Task<VultrResult<VultrRootPassword>> RunForPasswordAsync(
         VultrCall call,
         Guid id,
+        Func<VultrInstance, bool> began,
         Func<VultrInstance, bool> reached,
         CancellationToken ct)
     {
@@ -381,7 +395,7 @@ internal sealed class VultrApiClient : IVultrApi
             return VultrResult<VultrRootPassword>.Fail(failure);
         }
 
-        await _waiter.WaitForAsync(id, call.Operation, reached, VultrPolling.MaxAttempts, ct);
+        await _waiter.WaitForAsync(id, call.Operation, began, reached, VultrPolling.ChangeWait, ct);
         return VultrResult<VultrRootPassword>.Accept(VultrWireMapper.ToPassword(reply.Value.Instance));
     }
 }

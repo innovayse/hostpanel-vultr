@@ -1,16 +1,16 @@
 using System.Net;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
-using Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Application;
 
 /// <summary>
-/// Start, stop, reboot, suspend and unsuspend: the state is read first, a repeat is a success, and a suspended
-/// instance is kept off.
+/// Start, stop, reboot, suspend and unsuspend: the state is read first, a repeat is a success, and a suspended instance
+/// is kept off.
 /// </summary>
 public sealed class VultrPowerTests
 {
@@ -89,15 +89,16 @@ public sealed class VultrPowerTests
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
         instance.Server = server;
 
-        await Assert.ThrowsAsync<VultrApiException>(
+        var thrown = await Assert.ThrowsAsync<VultrApiException>(
             () => Harness.Provider.StartServerAsync(ProviderHarness.On(instance), CancellationToken.None));
 
+        Assert.Equal(VultrApiFailureKind.Unsettled, thrown.Kind);
         Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/start"));
     }
 
     /// <summary>
-    /// A start that the platform does not show within the bounded wait is thrown after exactly the bounded
-    /// number of pauses.
+    /// A start that the platform does not show within the bounded wait is thrown after ninety seconds on the clock,
+    /// which is thirty pauses of three seconds.
     /// </summary>
     [Fact]
     public async Task Start_NeverShownRunning_ThrowsAfterTheBoundedWait()
@@ -105,10 +106,12 @@ public sealed class VultrPowerTests
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
         Harness.Cloud.ActionPolls = 1000;
 
-        await Assert.ThrowsAsync<VultrApiException>(
+        var thrown = await Assert.ThrowsAsync<VultrApiException>(
             () => Harness.Provider.StartServerAsync(ProviderHarness.On(instance), CancellationToken.None));
 
-        Assert.Equal(VultrPolling.MaxAttempts, Harness.Clock.Pauses);
+        Assert.Equal(VultrApiFailureKind.Unsettled, thrown.Kind);
+        Assert.Equal(30, Harness.Clock.Pauses);
+        Assert.Equal(TimeSpan.FromSeconds(90), Harness.Clock.Elapsed);
     }
 
     /// <summary>
@@ -212,8 +215,8 @@ public sealed class VultrPowerTests
     }
 
     /// <summary>
-    /// A suspension tags the instance first and halts it second, and keeps the tags it already had, so a client
-    /// cannot start it between the two steps.
+    /// A suspension tags the instance first and halts it second, and keeps the tags it already had, so a client cannot
+    /// start it between the two steps.
     /// </summary>
     [Fact]
     public async Task Suspend_RunningInstance_TagsBeforeItHaltsAndKeepsOtherTags()

@@ -1,9 +1,9 @@
 namespace Innovayse.Hostpanel.Plugins.Vultr.Domain;
 
 /// <summary>
-/// Tells which entries of the Vultr system list can be installed by id alone. Vultr lists a few entries that stand
-/// for an uploaded disc image, a snapshot, a backup or an application, which need more than a system id, so they
-/// are left out of the image list. A family is matched by its exact name.
+/// Tells which entries of the Vultr system list can be installed by id alone. Vultr lists a few entries that stand for
+/// an uploaded disc image, a snapshot, a backup or an application, which need more than a system id, so they are left
+/// out of the image list. A family is matched by its exact name.
 /// </summary>
 public static class VultrSystemFamilies
 {

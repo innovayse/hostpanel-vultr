@@ -3,16 +3,17 @@ using Hostpanel.Sdk.Plugins.Provisioning;
 using Innovayse.Hostpanel.Plugins.Vultr.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
 using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Application;
 
 /// <summary>
-/// Start, stop, reboot, suspend and unsuspend. Every operation reads the instance first and acts only when its
-/// state is not already the wanted one, so a repeat is a success. Vultr has no suspension the host can set: a
-/// suspended instance is halted and carries the <see cref="VultrTags.Suspended"/> tag, and a start, a reboot, a plan
-/// change, a reinstall and a system change are refused for it until the tag is removed. The tag is written before
-/// the halt, so a client cannot start an instance between the two steps.
+/// Start, stop, reboot, suspend and unsuspend. Every operation reads the instance first and acts only when its state is
+/// not already the wanted one, so a repeat is a success. Vultr has no suspension the host can set: a suspended instance
+/// is halted and carries the <see cref="VultrTags.Suspended"/> tag, and a start, a reboot, a plan change, a reinstall
+/// and a system change are refused for it until the tag is removed. The tag is written before the halt, so a client
+/// cannot start an instance between the two steps.
 /// </summary>
 internal sealed class VultrPowerOperations
 {
@@ -37,9 +38,12 @@ internal sealed class VultrPowerOperations
     /// <param name="service">The service and its instance.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// <c>AlreadyApplied</c> for a running instance, <c>AccessDenied</c> for a suspended one, otherwise the outcome
-    /// of the start.
+    /// <c>AlreadyApplied</c> for a running instance, <c>AccessDenied</c> for a suspended one, otherwise the outcome of
+    /// the start.
     /// </returns>
+    /// <exception cref="VultrApiException">
+    /// The platform answered something that leaves the outcome unknown, or the instance is changing state.
+    /// </exception>
     public async Task<PanelActionResult> StartAsync(IVultrApi api, PanelService service, CancellationToken ct)
     {
         var loaded = await VultrInstanceAccess.LoadAsync(api, service, ct);
@@ -51,7 +55,7 @@ internal sealed class VultrPowerOperations
         var instance = loaded.Value;
         if (instance.IsSuspended)
         {
-            return PanelActionResult.Refused(PanelRefusalReason.AccessDenied);
+            return VultrInstanceAccess.Suspended();
         }
 
         if (instance.PowerStatus == VultrPowerStatus.Running)
@@ -76,6 +80,9 @@ internal sealed class VultrPowerOperations
     /// <param name="service">The service and its instance.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns><c>AlreadyApplied</c> for an instance that is off, otherwise the outcome of the halt.</returns>
+    /// <exception cref="VultrApiException">
+    /// The platform answered something that leaves the outcome unknown, or the instance is changing state.
+    /// </exception>
     public async Task<PanelActionResult> StopAsync(IVultrApi api, PanelService service, CancellationToken ct)
     {
         var loaded = await VultrInstanceAccess.LoadAsync(api, service, ct);
@@ -110,6 +117,9 @@ internal sealed class VultrPowerOperations
     /// <c>AccessDenied</c> for a suspended instance, <c>Other</c> for an instance that is off (it is started, not
     /// restarted), otherwise the outcome of the reboot.
     /// </returns>
+    /// <exception cref="VultrApiException">
+    /// The platform answered something that leaves the outcome unknown, or the instance is changing state.
+    /// </exception>
     public async Task<PanelActionResult> RebootAsync(IVultrApi api, PanelService service, CancellationToken ct)
     {
         var loaded = await VultrInstanceAccess.LoadAsync(api, service, ct);
@@ -121,7 +131,7 @@ internal sealed class VultrPowerOperations
         var instance = loaded.Value;
         if (instance.IsSuspended)
         {
-            return PanelActionResult.Refused(PanelRefusalReason.AccessDenied);
+            return VultrInstanceAccess.Suspended();
         }
 
         VultrInstanceAccess.RequireSettled(instance);
@@ -146,9 +156,12 @@ internal sealed class VultrPowerOperations
     /// <param name="service">The service and its instance.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// <c>AlreadyApplied</c> for an instance that is tagged and off, otherwise <c>Succeeded</c> once both steps are
-    /// in place.
+    /// <c>AlreadyApplied</c> for an instance that is tagged and off, otherwise <c>Succeeded</c> once both steps are in
+    /// place.
     /// </returns>
+    /// <exception cref="VultrApiException">
+    /// The platform answered something that leaves the outcome unknown, or the instance is changing state.
+    /// </exception>
     public async Task<PanelActionResult> SuspendAsync(IVultrApi api, PanelService service, CancellationToken ct)
     {
         var loaded = await VultrInstanceAccess.LoadAsync(api, service, ct);
@@ -199,6 +212,9 @@ internal sealed class VultrPowerOperations
     /// <returns>
     /// <c>AlreadyApplied</c> for an instance that is not tagged, otherwise the outcome of removing the tag.
     /// </returns>
+    /// <exception cref="VultrApiException">
+    /// The platform answered something that leaves the outcome unknown.
+    /// </exception>
     public async Task<PanelActionResult> UnsuspendAsync(IVultrApi api, PanelService service, CancellationToken ct)
     {
         var loaded = await VultrInstanceAccess.LoadAsync(api, service, ct);

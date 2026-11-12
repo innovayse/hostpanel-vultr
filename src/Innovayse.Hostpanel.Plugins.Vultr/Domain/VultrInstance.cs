@@ -69,8 +69,8 @@ public sealed record VultrInstance(
         && ServerStatus == VultrServerStatus.Ok;
 
     /// <summary>
-    /// Gets the power state the host shows: suspended wins over the platform's status; a state in between is
-    /// shown as provisioning.
+    /// Gets the power state the host shows: suspended wins over the platform's status; a state in between is shown as
+    /// provisioning.
     /// </summary>
     public VirtualServerPowerState? PowerState
     {

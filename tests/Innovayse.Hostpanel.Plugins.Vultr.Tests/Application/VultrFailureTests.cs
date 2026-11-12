@@ -2,26 +2,31 @@ using System.Net;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.VirtualServers;
-using Innovayse.Hostpanel.Plugins.Vultr.Application;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
 using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Application;
 
 /// <summary>
-/// What happens when the outcome is unknown: the operations throw so the host retries, a cancellation passes
-/// through, an invalid key is a refusal, a server that cannot be called is not called, and no secret is in what is
-/// thrown, returned or logged.
+/// What happens when the outcome is unknown: the operations throw so the host retries, a cancellation passes through,
+/// an invalid key is a refusal, a server that cannot be called is not called, and no secret is in what is thrown,
+/// returned or logged.
 /// </summary>
 public sealed class VultrFailureTests
 {
     /// <summary>
-    /// A message that echoes caller text; a plugin that read it could be made to refuse or to accept by
-    /// choosing a label.
+    /// A message that echoes caller text; a plugin that read it could be made to refuse or to accept by choosing a
+    /// label.
     /// </summary>
     private const string EchoedMessage = "label web-0142 is already used, plan not found, account limit reached";
+
+    /// <summary>
+    /// A fault message that names the host and the port, as the message of a real transport fault does; the marker lets
+    /// a test prove that no part of it is kept.
+    /// </summary>
+    private const string FaultMessage = "marker-7731: connection refused by api.vultr.com:443";
 
     /// <summary>
     /// Gets the harness the test runs on.
@@ -81,34 +86,23 @@ public sealed class VultrFailureTests
     }
 
     /// <summary>
-    /// Builds a provider that talks to the given platform with the region set.
-    /// </summary>
-    /// <param name="platform">The platform.</param>
-    /// <returns>The provider.</returns>
-    private VultrProvisioningProvider ProviderOn(HttpMessageHandler platform)
-    {
-        var settings = new Dictionary<string, string?> { ["integration:vultr:region"] = ProviderHarness.Region };
-        return new VultrProvisioningProvider(
-            new ConfigurationBuilder().AddInMemoryCollection(settings).Build(),
-            Harness.Log,
-            new FakePanelTransport(platform),
-            Harness.Clock);
-    }
-
-    /// <summary>
-    /// Transient and unknown answers leave the outcome unknown for every operation: each throws instead of
-    /// answering, and what it throws names neither the label nor the key.
+    /// Transient and unknown answers leave the outcome unknown for every operation: each throws instead of answering,
+    /// with the kind that tells a rate limit from a server error from any other answer, and what it throws names
+    /// neither the label nor the key.
     /// </summary>
     /// <param name="status">The HTTP status, repeated in the body as the platform does.</param>
+    /// <param name="kind">The kind of failure the status stands for.</param>
     [Theory]
-    [InlineData(HttpStatusCode.TooManyRequests)]
-    [InlineData(HttpStatusCode.InternalServerError)]
-    [InlineData(HttpStatusCode.BadGateway)]
-    [InlineData(HttpStatusCode.ServiceUnavailable)]
-    [InlineData(HttpStatusCode.BadRequest)]
-    [InlineData(HttpStatusCode.Conflict)]
-    [InlineData(HttpStatusCode.UnprocessableEntity)]
-    public async Task EveryOperation_TransientOrUnknownAnswer_Throws(HttpStatusCode status)
+    [InlineData(HttpStatusCode.TooManyRequests, VultrApiFailureKind.RateLimited)]
+    [InlineData(HttpStatusCode.InternalServerError, VultrApiFailureKind.ServerError)]
+    [InlineData(HttpStatusCode.BadGateway, VultrApiFailureKind.ServerError)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, VultrApiFailureKind.ServerError)]
+    [InlineData(HttpStatusCode.BadRequest, VultrApiFailureKind.Unexpected)]
+    [InlineData(HttpStatusCode.Conflict, VultrApiFailureKind.Unexpected)]
+    [InlineData(HttpStatusCode.UnprocessableEntity, VultrApiFailureKind.Unexpected)]
+    public async Task EveryOperation_TransientOrUnknownAnswer_ThrowsWithItsKind(
+        HttpStatusCode status,
+        VultrApiFailureKind kind)
     {
         var instance = Harness.Cloud.AddInstance("web-0142");
         Harness.Cloud.Override = _ => FakeVultr.Error(status, EchoedMessage);
@@ -116,11 +110,11 @@ public sealed class VultrFailureTests
         foreach (var (name, call) in Operations(instance, CancellationToken.None))
         {
             var thrown = await Assert.ThrowsAsync<VultrApiException>(call);
+            Assert.True(kind == thrown.Kind, $"{name} threw {thrown.Kind} instead of {kind}");
             Assert.Contains($"HTTP {(int)status}", thrown.Message, StringComparison.Ordinal);
             Assert.DoesNotContain("web-0142", thrown.Message, StringComparison.Ordinal);
             Assert.DoesNotContain(FakeVultr.Key, thrown.Message, StringComparison.Ordinal);
             Assert.DoesNotContain("account limit", thrown.Message, StringComparison.Ordinal);
-            Assert.True(thrown.Message.Length > 0, name);
         }
     }
 
@@ -268,23 +262,33 @@ public sealed class VultrFailureTests
     }
 
     /// <summary>
-    /// A platform that cannot be reached throws for every kind of operation, so the host retries.
+    /// A platform that cannot be reached throws for every kind of operation, so the host retries. What is thrown is the
+    /// plugin's own exception of the unreachable kind, with no inner exception, and nothing of the fault: the host and
+    /// the port it names are in no message and no printed form.
     /// </summary>
     [Fact]
-    public async Task Operations_UnreachablePlatform_Throw()
+    public async Task Operations_UnreachablePlatform_ThrowAnUnreachableFailureThatRevealsNothingOfTheFault()
     {
-        var provider = ProviderOn(new UnreachablePlatform());
+        Harness.Cloud.Override = _ => throw new HttpRequestException(FaultMessage, new IOException(FaultMessage));
         var service = ProviderHarness.Service("00000000-0000-4000-8000-000000000001");
         var context = new PanelAccountContext(ProviderHarness.Server(), service);
 
-        await Assert.ThrowsAsync<HttpRequestException>(
-            () => provider.StartServerAsync(context, CancellationToken.None));
-        await Assert.ThrowsAsync<HttpRequestException>(
-            () => provider.TerminateServerAsync(
-                new PanelTerminateContext(context.Server, context.Service, "x"),
-                CancellationToken.None));
-        await Assert.ThrowsAsync<HttpRequestException>(
-            () => provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
+        var thrown = new[]
+        {
+            await Assert.ThrowsAsync<VultrApiException>(
+                () => Harness.Provider.StartServerAsync(context, CancellationToken.None)),
+            await Assert.ThrowsAsync<VultrApiException>(
+                () => Harness.Provider.TerminateServerAsync(
+                    new PanelTerminateContext(context.Server, context.Service, "x"),
+                    CancellationToken.None)),
+            await Assert.ThrowsAsync<VultrApiException>(
+                () => Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None)),
+        };
+
+        Assert.All(thrown, exception => Assert.Equal(VultrApiFailureKind.Unreachable, exception.Kind));
+        Assert.All(thrown, exception => Assert.Null(exception.InnerException));
+        Assert.All(thrown, exception => Assert.DoesNotContain("marker-7731", exception.ToString()));
+        Assert.All(thrown, exception => Assert.DoesNotContain("api.vultr.com", exception.ToString()));
     }
 
     /// <summary>

@@ -26,8 +26,8 @@ public static class VultrPaging
     private const string CursorSymbols = "+/=_-";
 
     /// <summary>
-    /// Tells whether a text can be a cursor the platform handed out. The text is not interpreted; it is only kept
-    /// to the shape of such a cursor before it goes into an address.
+    /// Tells whether a text can be a cursor the platform handed out. The text is not interpreted; it is only kept to
+    /// the shape of such a cursor before it goes into an address.
     /// </summary>
     /// <param name="cursor">The cursor the host sent.</param>
     /// <returns>

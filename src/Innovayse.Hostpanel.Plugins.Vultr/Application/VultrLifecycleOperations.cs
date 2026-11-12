@@ -5,17 +5,18 @@ using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.Vultr.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
 using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Application;
 
 /// <summary>
-/// Create, terminate, reinstall, change plan and reset the root password. A create is keyed on the label and on
-/// the <c>hostpanel-service-&lt;id&gt;</c> tag: Vultr does not keep labels unique, so an instance that holds the
-/// label and carries the tag of the same service is the earlier attempt and is answered <c>AlreadyApplied</c>; an
-/// instance that holds the label without that tag makes the name unusable and the create is refused. A terminate
-/// really deletes the instance, because Vultr bills it until it is gone, and an instance is only treated as gone
-/// when the platform itself answers that it does not exist.
+/// Create, terminate, reinstall, change plan and reset the root password. A create is keyed on the label and on the
+/// <c>hostpanel-service-&lt;id&gt;</c> tag: Vultr does not keep labels unique, so an instance that holds the label and
+/// carries the tag of the same service is the earlier attempt and is answered <c>AlreadyApplied</c>; an instance that
+/// holds the label without that tag makes the name unusable and the create is refused. A terminate really deletes the
+/// instance, because Vultr bills it until it is gone, and an instance is only treated as gone when the platform itself
+/// answers that it does not exist.
 /// </summary>
 internal sealed class VultrLifecycleOperations
 {
@@ -43,9 +44,14 @@ internal sealed class VultrLifecycleOperations
     /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// The instance, or a refusal. The root password the platform generated is returned only by the call that
-    /// created the instance.
+    /// The instance, or a refusal. The root password the platform generated is returned only by the call that created
+    /// the instance. An earlier attempt is answered <c>AlreadyApplied</c> with no password, which here means that the
+    /// plugin has none to hand back, not that the requested password was applied: Vultr never applies it.
     /// </returns>
+    /// <exception cref="VultrApiException">
+    /// The platform answered something that leaves the outcome unknown, the new instance did not come up in time, or
+    /// the instance of an earlier attempt is still being created.
+    /// </exception>
     public async Task<ValueResult<VirtualServerInstance, PanelRefusalReason>> CreateAsync(
         IVultrApi api,
         VirtualServerCreateContext context,
@@ -136,9 +142,12 @@ internal sealed class VultrLifecycleOperations
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
     /// <c>Succeeded</c> when the instance was deleted now, <c>AlreadyApplied</c> when the platform holds no such
-    /// instance (or the host never got a reference), <c>Refused</c> when the platform refused and the instance is
-    /// still there.
+    /// instance (or the host never got a reference), <c>Refused</c> when the platform refused and the instance is still
+    /// there.
     /// </returns>
+    /// <exception cref="VultrApiException">
+    /// The platform answered something that leaves the outcome unknown, or still holds the instance after the wait.
+    /// </exception>
     public async Task<PanelActionResult> TerminateAsync(IVultrApi api, PanelService service, CancellationToken ct)
     {
         if (!VultrReferences.TryParse(service.ProvisioningRef, out var id))
@@ -165,7 +174,15 @@ internal sealed class VultrLifecycleOperations
     /// <param name="api">The client of the account.</param>
     /// <param name="context">The instance and the image.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>The root password when the platform's answer carries one, or a refusal.</returns>
+    /// <returns>
+    /// The root password the platform generated, or a refusal. An answer that carries no password is refused with
+    /// <c>Other</c>, because a missing password would read as the requested one having been applied, which Vultr never
+    /// does; the disk has been erased by then, and a repeat reinstalls the system and answers the password.
+    /// </returns>
+    /// <exception cref="VultrApiException">
+    /// The platform answered something that leaves the outcome unknown, the instance is changing state, or it did not
+    /// show the reinstall in time.
+    /// </exception>
     public async Task<ValueResult<VirtualServerRootPassword, PanelRefusalReason>> RebuildAsync(
         IVultrApi api,
         VirtualServerRebuildContext context,
@@ -206,13 +223,20 @@ internal sealed class VultrLifecycleOperations
         }
 
         _logger.LogInformation("Vultr instance of service {ServiceId} reinstalled.", context.Service.ServiceId);
-        return ValueResult<VirtualServerRootPassword, PanelRefusalReason>.Done(
-            new VirtualServerRootPassword(rebuilt.Value.Value));
+        if (rebuilt.Value.Value is not { } password)
+        {
+            _logger.LogWarning(
+                "Vultr reinstall of service {ServiceId} answered no root password.",
+                context.Service.ServiceId);
+            return ValueResult<VirtualServerRootPassword, PanelRefusalReason>.Refused(PanelRefusalReason.Other);
+        }
+
+        return ValueResult<VirtualServerRootPassword, PanelRefusalReason>.Done(new VirtualServerRootPassword(password));
     }
 
     /// <summary>
-    /// Moves an instance to another plan. Vultr cannot shrink a disk, so a plan with a smaller disk than the
-    /// instance has now is refused.
+    /// Moves an instance to another plan. Vultr cannot shrink a disk, so a plan with a smaller disk than the instance
+    /// has now is refused.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="context">The instance and the plan.</param>
@@ -221,6 +245,9 @@ internal sealed class VultrLifecycleOperations
     /// <c>AlreadyApplied</c> for an instance already on the plan, <c>PackageUnknown</c> for a plan that cannot be
     /// ordered in the region of the instance, otherwise the outcome of the move.
     /// </returns>
+    /// <exception cref="VultrApiException">
+    /// The platform answered something that leaves the outcome unknown, or the instance is changing state.
+    /// </exception>
     public async Task<PanelActionResult> ChangePlanAsync(
         IVultrApi api,
         PanelChangePackageContext context,
@@ -235,7 +262,7 @@ internal sealed class VultrLifecycleOperations
         var instance = loaded.Value;
         if (instance.IsSuspended)
         {
-            return PanelActionResult.Refused(PanelRefusalReason.AccessDenied);
+            return VultrInstanceAccess.Suspended();
         }
 
         if (instance.PlanId == context.Package.Name)
@@ -277,6 +304,7 @@ internal sealed class VultrLifecycleOperations
     /// <param name="context">The instance.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns><c>NotFound</c> for an instance the account does not hold, otherwise <c>NotSupported</c>.</returns>
+    /// <exception cref="VultrApiException">The platform answered something that leaves the outcome unknown.</exception>
     public async Task<ValueResult<VirtualServerRootPassword, PanelRefusalReason>> ResetRootPasswordAsync(
         IVultrApi api,
         PanelChangePasswordContext context,
@@ -299,23 +327,33 @@ internal sealed class VultrLifecycleOperations
     }
 
     /// <summary>
-    /// Answers a create that found instances under its label: the earlier attempt of the same service, or a
-    /// stranger's instance.
+    /// Answers a create that found instances under its label: the earlier attempt of the same service, or a stranger's
+    /// instance.
     /// </summary>
     /// <param name="holders">The instances that hold the label; at least one.</param>
     /// <param name="serviceId">The host's id of the service that asks.</param>
     /// <returns>
     /// <c>AlreadyApplied</c> with the reference of the instance that carries the tag of the same service, otherwise
-    /// <c>NameInvalid</c>. The root password is never available again, so it is not part of the answer.
+    /// <c>NameInvalid</c>. The root password was returned once, by the call that created the instance, and is never
+    /// available again, so the answer holds none. The SDK has no value for "password unknown", and its contract wants a
+    /// repeated create to answer <c>AlreadyApplied</c>, so the missing password is the one the README names.
     /// </returns>
+    /// <exception cref="VultrApiException">
+    /// The earlier instance is still being created or changed, so its address and state are not final and the host has
+    /// to ask again.
+    /// </exception>
     private static ValueResult<VirtualServerInstance, PanelRefusalReason> EarlierAttempt(
         IReadOnlyList<VultrInstance> holders,
         int serviceId)
     {
         var earlier = holders.FirstOrDefault(holder => VultrTags.IsOwnedBy(holder.Tags, serviceId));
-        return earlier is null
-            ? Refused(PanelRefusalReason.NameInvalid)
-            : ValueResult<VirtualServerInstance, PanelRefusalReason>.AlreadyDone(
-                new VirtualServerInstance(earlier.Reference, earlier.Ipv4Address, earlier.Ipv6Address, null));
+        if (earlier is null)
+        {
+            return Refused(PanelRefusalReason.NameInvalid);
+        }
+
+        VultrInstanceAccess.RequireSettled(earlier);
+        return ValueResult<VirtualServerInstance, PanelRefusalReason>.AlreadyDone(
+            new VirtualServerInstance(earlier.Reference, earlier.Ipv4Address, earlier.Ipv6Address, null));
     }
 }

@@ -5,11 +5,11 @@ using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests;
 
 /// <summary>
-/// What a release must carry so the marketplace can show it completely: the optional manifest members that state
-/// the host range, the permissions, the licence and the documentation and support links, and a
-/// <c>CHANGELOG.md</c> section for the version, because the changelog ships inside the signed package and the
-/// marketplace takes the release notes of the uploaded version from it. The marketplace refuses a version without
-/// notes, so these tests fail first, in this repository, instead of at publish time.
+/// What a release must carry so the marketplace can show it completely: the optional manifest members that state the
+/// host range, the permissions, the licence and the documentation and support links, and a <c>CHANGELOG.md</c> section
+/// for the version, because the changelog ships inside the signed package and the marketplace takes the release notes
+/// of the uploaded version from it. The marketplace refuses a version without notes, so these tests fail first, in this
+/// repository, instead of at publish time.
 /// </summary>
 public sealed class ReleaseMetadataTests
 {
@@ -61,8 +61,8 @@ public sealed class ReleaseMetadataTests
     }
 
     /// <summary>
-    /// The host range starts at a strict version, and an upper bound, when there is one, is a strict version that
-    /// is not below it.
+    /// The host range starts at a strict version, and an upper bound, when there is one, is a strict version that is
+    /// not below it.
     /// </summary>
     [Fact]
     public void Manifest_DeclaresAStrictHostVersionRange()

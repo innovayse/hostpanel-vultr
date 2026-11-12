@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 
@@ -5,8 +7,8 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Tests;
 
 /// <summary>
 /// What the marketplace shows for the plugin: the tags in <c>plugin.json</c> and the cover image in the
-/// <c>screenshots</c> folder that ships in the package. The marketplace refuses a package whose tags or images
-/// break its rules, so these tests fail first, in this repository, instead of at publish time.
+/// <c>screenshots</c> folder that ships in the package. The marketplace refuses a package whose tags or images break
+/// its rules, so these tests fail first, in this repository, instead of at publish time.
 /// </summary>
 public sealed partial class PluginListingTests
 {
@@ -29,6 +31,27 @@ public sealed partial class PluginListingTests
     /// The largest side of a screenshot the marketplace accepts, in pixels.
     /// </summary>
     private const int MaxSidePixels = 8000;
+
+    /// <summary>
+    /// The SHA-256 of the file <c>logo__on-white.svg</c> of the brand assets archive on the Vultr website
+    /// (<c>vultr-brand-logo.zip</c>, folder <c>vultr-brand-logo-v2/SVG</c>), in lower case hexadecimal.
+    /// </summary>
+    private const string OfficialLogoSha256 = "4b6d4a81152ed58a74567a95dbbae979bccd324cb47967f2bf0d5af071c23e31";
+
+    /// <summary>
+    /// The attribute the icon adds to the official root element, so a screen reader names the image.
+    /// </summary>
+    private const string AddedRole = " role=\"img\"";
+
+    /// <summary>
+    /// The title the icon carries.
+    /// </summary>
+    private const string IconTitle = "<title>Vultr</title>";
+
+    /// <summary>
+    /// The title the official file carries, which the icon replaces with <see cref="IconTitle"/>.
+    /// </summary>
+    private const string OfficialTitle = "<title>logo__on-white</title>";
 
     /// <summary>
     /// The width every picture in the package is drawn at, in pixels.
@@ -100,8 +123,8 @@ public sealed partial class PluginListingTests
     }
 
     /// <summary>
-    /// The cover is a real WebP image inside the marketplace limits at 1600 by 1000, in the folder that ships in
-    /// the package.
+    /// The cover is a real WebP image inside the marketplace limits at 1600 by 1000, in the folder that ships in the
+    /// package.
     /// </summary>
     [Fact]
     public void Cover_IsARealWebpImageOf1600By1000()
@@ -154,20 +177,25 @@ public sealed partial class PluginListingTests
     }
 
     /// <summary>
-    /// The icon is the logo of the brand assets page: its nine paths, its official colours and view box, and nothing
-    /// added but the role and the title.
+    /// The icon is the official logo of the brand assets archive and nothing else: once the role and the title it adds
+    /// are taken out and the title of the official file is put back, its content is the official file, byte for byte,
+    /// which its SHA-256 pins. A changed path, colour or size changes the hash.
     /// </summary>
     [Fact]
-    public void Icon_IsTheOfficialLogoWithOnlyARoleAndATitle()
+    public void Icon_IsTheOfficialLogoWithOnlyARoleAndATitleAdded()
     {
         var text = File.ReadAllText(RepositoryFiles.ProjectFilePath("assets", "icon.svg"));
 
-        Assert.Equal(9, Regex.Matches(text, "<path ").Count);
-        Assert.Contains(".cls-1{fill:#142149;}", text, StringComparison.Ordinal);
-        Assert.Contains(".cls-4{fill:#007bfc;}", text, StringComparison.Ordinal);
-        Assert.Contains("viewBox=\"0 0 348 83.2\"", text, StringComparison.Ordinal);
-        Assert.Contains("role=\"img\"", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("<text", text, StringComparison.Ordinal);
+        var official = text
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .TrimEnd('\n')
+            .Replace(AddedRole, string.Empty, StringComparison.Ordinal)
+            .Replace(IconTitle, OfficialTitle, StringComparison.Ordinal);
+
+        Assert.Contains(AddedRole, text, StringComparison.Ordinal);
+        Assert.Contains(IconTitle, text, StringComparison.Ordinal);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(official))).ToLowerInvariant();
+        Assert.Equal(OfficialLogoSha256, hash);
     }
 
     /// <summary>

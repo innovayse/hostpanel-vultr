@@ -4,10 +4,10 @@ using System.Text.Json;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Domain;
 
 /// <summary>
-/// Builds the cloud-init configuration that authorizes an SSH public key for the root user. The plugin stores no
-/// key in the account, so it hands the key to the first boot of the instance as user data, which Vultr takes as
-/// base64 text. A key is public, but it is checked and written as a quoted JSON string, which is also a valid
-/// YAML string, so a value with a line break or a quote can never add a line to the configuration.
+/// Builds the cloud-init configuration that authorizes an SSH public key for the root user. The plugin stores no key in
+/// the account, so it hands the key to the first boot of the instance as user data, which Vultr takes as base64 text. A
+/// key is public, but it is checked and written as a quoted JSON string, which is also a valid YAML string, so a value
+/// with a line break or a quote can never add a line to the configuration.
 /// </summary>
 public static class VultrUserData
 {

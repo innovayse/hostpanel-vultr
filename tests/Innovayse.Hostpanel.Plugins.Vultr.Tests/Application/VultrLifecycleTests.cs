@@ -2,16 +2,16 @@ using System.Net;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.VirtualServers;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
-using Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Application;
 
 /// <summary>
-/// Terminate, reinstall, change plan and reset the root password: a terminate really deletes and counts an instance
-/// as gone only on the platform's own not found answer.
+/// Terminate, reinstall, change plan and reset the root password: a terminate really deletes and counts an instance as
+/// gone only on the platform's own not found answer.
 /// </summary>
 public sealed class VultrLifecycleTests
 {
@@ -155,7 +155,8 @@ public sealed class VultrLifecycleTests
     }
 
     /// <summary>
-    /// A delete the platform accepts but does not carry out within the bounded wait is thrown, never counted as done.
+    /// A delete the platform accepts but does not carry out within ninety seconds on the clock, which is thirty pauses
+    /// of three seconds, is thrown, never counted as done.
     /// </summary>
     [Fact]
     public async Task Terminate_InstanceStaysAfterTheDelete_ThrowsAfterTheBoundedWait()
@@ -163,17 +164,20 @@ public sealed class VultrLifecycleTests
         var instance = Harness.Cloud.AddInstance("web-0142");
         Harness.Cloud.ActionPolls = 1000;
 
-        await Assert.ThrowsAsync<VultrApiException>(
+        var thrown = await Assert.ThrowsAsync<VultrApiException>(
             () => Harness.Provider.TerminateServerAsync(
                 Terminate(ProviderHarness.Reference(instance)),
                 CancellationToken.None));
 
-        Assert.Equal(VultrPolling.MaxAttempts, Harness.Clock.Pauses);
+        Assert.Equal(VultrApiFailureKind.Unsettled, thrown.Kind);
+        Assert.Equal(30, Harness.Clock.Pauses);
+        Assert.Equal(TimeSpan.FromSeconds(90), Harness.Clock.Elapsed);
         Assert.Single(Harness.Cloud.Instances);
     }
 
     /// <summary>
-    /// A reinstall of the system the instance runs calls the reinstall action and answers the password of the answer.
+    /// A reinstall of the system the instance runs calls the reinstall action, waits through the read that still shows
+    /// the instance as it was and the one that shows it installing, and answers the password of the answer.
     /// </summary>
     [Fact]
     public async Task Rebuild_SameSystem_ReinstallsAndAnswersThePassword()
@@ -186,7 +190,45 @@ public sealed class VultrLifecycleTests
         Assert.Equal(FakeVultr.GeneratedPassword, result.Value!.GeneratedPassword);
         Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/reinstall"));
         Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
-        Assert.Equal(1, Harness.Clock.Pauses);
+        Assert.Equal(2, Harness.Clock.Pauses);
+    }
+
+    /// <summary>
+    /// A reinstall the platform never shows is thrown after ninety seconds on the clock, because the plugin cannot tell
+    /// it from a reinstall that did not happen.
+    /// </summary>
+    [Fact]
+    public async Task Rebuild_ChangeNeverShows_Throws()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.StaleReads = 1000;
+
+        var thrown = await Assert.ThrowsAsync<VultrApiException>(
+            () => Harness.Provider.RebuildServerAsync(Rebuild(instance, "215"), CancellationToken.None));
+
+        Assert.Equal(VultrApiFailureKind.Unsettled, thrown.Kind);
+        Assert.Equal(TimeSpan.FromSeconds(90), Harness.Clock.Elapsed);
+    }
+
+    /// <summary>
+    /// An answer that carries no password is refused with Other, not answered with an empty password, which would read
+    /// as the requested password having been applied. The warning names the service only.
+    /// </summary>
+    /// <param name="image">The image id: the system the instance runs, or another one.</param>
+    [Theory]
+    [InlineData("215")]
+    [InlineData("477")]
+    public async Task Rebuild_AnswerWithoutAPassword_IsRefusedWithOther(string image)
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.OmitPassword = true;
+
+        var result = await Harness.Provider.RebuildServerAsync(Rebuild(instance, image), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        var warning = Assert.Single(Harness.Log.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Equal("Vultr reinstall of service 42 answered no root password.", warning.Text);
     }
 
     /// <summary>
@@ -359,8 +401,8 @@ public sealed class VultrLifecycleTests
     }
 
     /// <summary>
-    /// The plugin has no call to reset a root password, so a known instance answers NotSupported and nothing
-    /// is changed.
+    /// The plugin has no call to reset a root password, so a known instance answers NotSupported and nothing is
+    /// changed.
     /// </summary>
     [Fact]
     public async Task ResetRootPassword_KnownInstance_IsNotSupported()

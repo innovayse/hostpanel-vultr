@@ -1,16 +1,16 @@
 using System.Net;
 using System.Text;
 using Hostpanel.Sdk.Plugins.Enums;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
-using Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Application;
 
 /// <summary>
-/// The create: what is sent, how it is keyed on the label and the service tag, what is refused before anything is
-/// sent, and how long it waits for the instance to come up.
+/// The create: what is sent, how it is keyed on the label and the service tag, what is refused before anything is sent,
+/// and how long it waits for the instance to come up.
 /// </summary>
 public sealed class VultrCreateTests
 {
@@ -25,8 +25,8 @@ public sealed class VultrCreateTests
     private ProviderHarness Harness { get; } = new();
 
     /// <summary>
-    /// A create sends the label as label and host name, the region of the settings, the plan, the system and the tag
-    /// of the service, keeps the paid backups off, and answers the addresses and the generated password.
+    /// A create sends the label as label and host name, the region of the settings, the plan, the system and the tag of
+    /// the service, keeps the paid backups off, and answers the addresses and the generated password.
     /// </summary>
     [Fact]
     public async Task Create_NewInstance_SendsLabelRegionPlanSystemAndServiceTag()
@@ -64,18 +64,75 @@ public sealed class VultrCreateTests
     }
 
     /// <summary>
-    /// An instance that is still being created when the wait ends is thrown, after exactly the bounded
-    /// number of pauses.
+    /// An instance that is still being created when the wait ends is thrown, after three minutes on the clock, which is
+    /// sixty pauses of three seconds.
     /// </summary>
     [Fact]
     public async Task Create_InstanceNeverComesUp_ThrowsAfterTheBoundedWait()
     {
         Harness.Cloud.ActionPolls = 1000;
 
-        await Assert.ThrowsAsync<VultrApiException>(
+        var thrown = await Assert.ThrowsAsync<VultrApiException>(
             () => Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
 
-        Assert.Equal(VultrPolling.CreateMaxAttempts, Harness.Clock.Pauses);
+        Assert.Equal(VultrApiFailureKind.Unsettled, thrown.Kind);
+        Assert.Equal(60, Harness.Clock.Pauses);
+        Assert.Equal(TimeSpan.FromSeconds(180), Harness.Clock.Elapsed);
+    }
+
+    /// <summary>
+    /// The retry of a create whose wait ran out finds the instance the first call made, and answers it with its
+    /// reference and without a password: the password was returned once, by the call that is gone, and the answer says
+    /// so by holding none. Nothing is created twice.
+    /// </summary>
+    [Fact]
+    public async Task Create_RetryAfterTheWaitRanOut_FindsTheInstanceAndHasNoPasswordToHandBack()
+    {
+        Harness.Cloud.ActionPolls = 1000;
+        await Assert.ThrowsAsync<VultrApiException>(
+            () => Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
+        var made = Harness.Cloud.Find("web-0142")!;
+
+        var retry = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, retry.Outcome);
+        Assert.Equal(ProviderHarness.Reference(made), retry.Value!.ProvisioningRef);
+        Assert.Null(retry.Value.GeneratedPassword);
+        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, "instances"));
+    }
+
+    /// <summary>
+    /// An earlier attempt that is still being created is thrown, not answered, so the host asks again when its address
+    /// and state are final instead of treating an unfinished instance as done.
+    /// </summary>
+    /// <param name="status">The status of the earlier instance.</param>
+    [Theory]
+    [InlineData("pending")]
+    [InlineData("resizing")]
+    public async Task Create_EarlierAttemptStillBeingCreated_Throws(string status)
+    {
+        var earlier = Harness.Cloud.AddInstance("web-0142", serviceId: 42);
+        earlier.Status = status;
+
+        var thrown = await Assert.ThrowsAsync<VultrApiException>(
+            () => Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
+
+        Assert.Equal(VultrApiFailureKind.Unsettled, thrown.Kind);
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, "instances"));
+    }
+
+    /// <summary>
+    /// An earlier attempt that has come up and was stopped since is done: it is settled, so it is answered.
+    /// </summary>
+    [Fact]
+    public async Task Create_EarlierAttemptThatIsSettledButStopped_IsAlreadyApplied()
+    {
+        var earlier = Harness.Cloud.AddInstance("web-0142", "stopped", serviceId: 42);
+
+        var result = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, result.Outcome);
+        Assert.Equal(ProviderHarness.Reference(earlier), result.Value!.ProvisioningRef);
     }
 
     /// <summary>
@@ -183,6 +240,7 @@ public sealed class VultrCreateTests
     [InlineData("")]
     [InlineData("vc2-9c-99gb")]
     [InlineData("vc2-1c-512mb")]
+    [InlineData("vc2-2c-2gb")]
     public async Task Create_PlanThatCannotBeOrdered_IsRefusedWithPackageUnknown(string plan)
     {
         var result = await Harness.Provider.CreateServerAsync(

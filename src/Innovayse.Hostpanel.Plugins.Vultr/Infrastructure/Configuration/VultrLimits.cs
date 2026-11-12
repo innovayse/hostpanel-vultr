@@ -1,9 +1,9 @@
 namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Configuration;
 
 /// <summary>
-/// How much of an answer the plugin reads and for how long. An answer that is larger than the size limit, or that
-/// is not complete when the deadline passes, is thrown, so a platform or a proxy that is slow or endless cannot
-/// hold a worker.
+/// How much of an answer the plugin reads and for how long. An answer that is larger than the size limit, or that is
+/// not complete when the deadline passes, is thrown, so a platform or a proxy that is slow or endless cannot hold a
+/// worker.
 /// </summary>
 /// <param name="Deadline">
 /// The longest a call may take from sending the request to reading the last byte of the answer.

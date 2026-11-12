@@ -4,9 +4,9 @@ using System.Net.Sockets;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Domain;
 
 /// <summary>
-/// Reads the addresses of an instance. Vultr reports <c>0.0.0.0</c> for the IPv4 address of an instance that has
-/// none yet and an empty text for a missing IPv6 address, so an address counts only when it is a real one of the
-/// right family.
+/// Reads the addresses of an instance. Vultr reports <c>0.0.0.0</c> for the IPv4 address of an instance that has none
+/// yet and an empty text for a missing IPv6 address, so an address counts only when it is a real one of the right
+/// family.
 /// </summary>
 public static class VultrAddresses
 {

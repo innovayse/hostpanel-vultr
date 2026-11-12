@@ -4,8 +4,8 @@ using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Domain;
 
 /// <summary>
-/// The reading of the status words of an instance: each word is matched by its exact name, so a number, a comma
-/// list or a word in another case never passes for a status, as it would with an enum parser.
+/// The reading of the status words of an instance: each word is matched by its exact name, so a number, a comma list or
+/// a word in another case never passes for a status, as it would with an enum parser.
 /// </summary>
 public sealed class VultrStatusWordsTests
 {

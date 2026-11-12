@@ -3,10 +3,10 @@ using System.Globalization;
 namespace Innovayse.Hostpanel.Plugins.Vultr.Domain;
 
 /// <summary>
-/// The two tags the plugin keeps on a Vultr instance. The first records which Hostpanel service created the
-/// instance, which is how a retried create tells its own earlier attempt from an instance a stranger gave the same
-/// label, because Vultr does not keep labels unique. The second records that the host suspended the instance,
-/// because Vultr has no suspension the host can set.
+/// The two tags the plugin keeps on a Vultr instance. The first records which Hostpanel service created the instance,
+/// which is how a retried create tells its own earlier attempt from an instance a stranger gave the same label, because
+/// Vultr does not keep labels unique. The second records that the host suspended the instance, because Vultr has no
+/// suspension the host can set.
 /// </summary>
 public static class VultrTags
 {

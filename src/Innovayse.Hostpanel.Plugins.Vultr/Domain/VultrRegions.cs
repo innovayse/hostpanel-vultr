@@ -1,8 +1,8 @@
 namespace Innovayse.Hostpanel.Plugins.Vultr.Domain;
 
 /// <summary>
-/// The rule for a region id, the short lower case name Vultr gives a data centre. The administrator enters it in
-/// the plugin settings, and it is checked before it is sent anywhere.
+/// The rule for a region id, the short lower case name Vultr gives a data centre. The administrator enters it in the
+/// plugin settings, and it is checked before it is sent anywhere.
 /// </summary>
 public static class VultrRegions
 {

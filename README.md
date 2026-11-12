@@ -21,12 +21,12 @@ example `vc2-1c-1gb`), an image is a Vultr operating system, identified by its n
 
 | Host operation | Vultr API v2 call | Notes |
 |---|---|---|
-| Create | `GET /instances?label=`, `GET /plans`, `GET /os`, `POST /instances` | Keyed on the label and a tag. The plugin tags the instance `hostpanel-service-<service id>`. Vultr does not keep labels unique, so the plugin looks the label up first: an instance that holds the label and carries the tag of the same service is the earlier attempt (`AlreadyApplied` with its reference); an instance that holds the label without that tag makes the name `NameInvalid`. The plan (in the region of the settings) and the system are looked up first (`PackageUnknown`, `ImageUnknown`). The paid automatic backups are sent as `disabled`. The call waits until the instance is active, powered on and up, and answers its addresses and the root password from the create answer. An SSH key is authorized for root through cloud-init user data. |
+| Create | `GET /instances?label=`, `GET /plans`, `GET /os`, `POST /instances` | Keyed on the label and a tag. The plugin tags the instance `hostpanel-service-<service id>`. Vultr does not keep labels unique, so the plugin looks the label up first: an instance that holds the label and carries the tag of the same service is the earlier attempt (`AlreadyApplied` with its reference); an instance that holds the label without that tag makes the name `NameInvalid`. The plan (in the region of the settings) and the system are looked up first (`PackageUnknown`, `ImageUnknown`). The paid automatic backups are sent as `disabled`. The call waits until the instance is active, powered on and up, and answers its addresses and the root password from the create answer. An earlier attempt that is still being created is not answered but thrown, so the host asks again once its state is final. An SSH key is authorized for root through cloud-init user data. |
 | Start, stop | `POST /instances/{id}/start`, `.../halt` | The state is read first; an instance already in the wanted state is `AlreadyApplied`. After the call the plugin waits until the platform shows the state. An instance that is changing state makes the call throw so the host retries. |
 | Reboot | `POST /instances/{id}/reboot` | Not waited for, because the platform shows no state that changes. A stopped instance is refused (`Other`). |
 | Suspend, unsuspend | `PATCH /instances/{id}` tags, `halt` | Suspend writes the tag `hostpanel-suspended` first, then halts the instance. Start, reboot, plan change, reinstall are refused with `AccessDenied` while the tag is set. Unsuspend removes the tag and does not start the instance. All other tags are kept. |
 | Terminate | `DELETE /instances/{id}` | Really deletes the instance and waits until the platform no longer holds it. Only the platform's own 404 answer, whose body repeats the status 404, counts as already gone (`AlreadyApplied`). |
-| Rebuild | `POST /instances/{id}/reinstall`, or `PATCH /instances/{id}` with `os_id` | The system the instance runs is reinstalled; another system is installed in its place. Erases the disk. Answers the root password when the answer carries one. |
+| Rebuild | `POST /instances/{id}/reinstall`, or `PATCH /instances/{id}` with `os_id` | The system the instance runs is reinstalled; another system is installed in its place. Erases the disk. Answers the root password the answer carries; an answer without one is refused (`Other`). The wait takes the instance as up only after it has been seen to change, because the platform may go on showing the old state for a moment. |
 | Change plan | `PATCH /instances/{id}` with `plan` | The plan is looked up in the region of the instance. A plan with a smaller disk than the instance has is refused (`Other`), because a disk cannot shrink. Waits until the platform shows the instance settled on the plan. |
 | Reset root password | none | The API has no call for it. A known instance answers `NotSupported`. |
 | Console | none | The API has no call for it. A known instance answers `NotSupported`. |
@@ -42,15 +42,21 @@ All calls go through the host's `IPanelTransport`; the plugin never creates its 
 A refusal is decided from the HTTP status and the `status` member of the error body only, never from the message text, which
 is not even read. Only these answers are outcomes: `404`, `401` and `403`, each with a body that repeats the same status,
 which is what tells an answer of Vultr from one of a proxy in front of it. Everything else (429, 5xx, any other 4xx such as
-a rejected request or a limit, an answer that is not the platform's JSON, an answer larger than 4 MiB or slower than 30
-seconds, a state change that has not happened after about ninety seconds, or three minutes for a create) is thrown, so the
-host retries. The API key is only ever sent in the authorization header over HTTPS; a server record saved without SSL is
-treated as not configured. The key and root passwords never appear in a log line, an exception message or a printed result.
+a rejected request or a limit, a redirect, an answer that is not the platform's JSON, an answer larger than 4 MiB or
+slower than 30 seconds, a platform that cannot be reached, a state change that has not happened after ninety seconds, or
+three minutes for a create) is thrown as a `VultrApiException`, so the host retries. The exception has a kind
+(`RateLimited`, `ServerError`, `Unreachable`, `TimedOut`, `Unsettled` or `Unexpected`) and carries nothing of the
+transport's own fault, whose text names the host and the port. The waits are measured on the clock, reads included.
+
+The API key is only ever sent in the authorization header, over HTTPS, to `api.vultr.com` on port 443: a server record that
+names another host or a port, or that is saved without SSL, is treated as not configured, and an answer that finally came
+from another address is thrown. JSON is read exactly: member names in their own case and numbers from numbers only. The key
+and root passwords never appear in a log line, an exception message or a printed result.
 
 ## Credentials
 
-The host server record supplies the **host name** `api.vultr.com`, SSL on, the port empty (443), and the **API token**: a
-Vultr API key. One server record is one account. If the key is limited to listed addresses on the Vultr side, the address
+The host server record supplies the **host name** `api.vultr.com` (no other host is accepted), SSL on, the port empty or
+443 (no other port is accepted), and the **API token**: a Vultr API key. One server record is one account. If the key is limited to listed addresses on the Vultr side, the address
 of the Hostpanel server has to be among them.
 
 ## Settings
@@ -61,10 +67,16 @@ of the Hostpanel server has to be among them.
 
 ## Behaviour to know
 
-- The root password a client asked for is never sent: Vultr generates it and returns it in the create answer. If the answer of
-  a create is lost and the host retries, the retry answers `AlreadyApplied` without a password.
+- Vultr never applies the root password a client asked for: it generates one and returns it only in the answer of the create
+  and of a reinstall. The SDK has no value for "password unknown", and its contract wants a repeated create to answer
+  `AlreadyApplied`, so an answer without a password means that the plugin has none to hand back, not that the requested
+  password was applied. It happens when the answer of a create is lost, and when the wait for the new instance runs out (the
+  password in hand goes with the exception): the retry finds the instance and answers `AlreadyApplied` with its reference
+  and without a password. A client in that state gets a password by a rebuild. A rebuild whose answer carries no password
+  is refused with `Other` instead.
 - Two first attempts of one create that run at the same moment can both find no instance and create two, because Vultr does
   not refuse a repeated label. Later retries find the instance that carries the tag of the service.
+- A create retry that finds its earlier instance still being created throws until the platform has finished.
 - A plan change that is interrupted leaves the instance changing state; the retry throws until the platform has settled and
   then answers `AlreadyApplied`.
 - Tags are replaced as a whole by Vultr, so a tag written by someone else between the read and the write can be lost.
@@ -95,6 +107,11 @@ against the real API. These points have not been checked and have to be before t
 - An instance carries `ram` in megabytes, `disk` and `allowed_bandwidth` in gigabytes, `os_id`, `region`, `tags` and
   `v6_main_ip`, which is empty when there is none.
 - The API version 2 has no console session call and no root password reset call.
+- After a `reinstall` or an `os_id` change the platform shows the instance as changing (not active, or its server not `ok`)
+  for at least one poll of three seconds before it is up again. The plugin waits for that change before it accepts the
+  instance as up, and throws after ninety seconds if it never sees it.
+- The answer of `PATCH /instances/{id}` with `os_id` carries `default_password`, as the answer of `reinstall` does.
+- A plan lists the regions that offer it in `locations`; a plan that names none is not offered anywhere.
 - The chosen systems apply cloud-init user data that names the root user and its `ssh_authorized_keys`.
 - Instance names: the plugin accepts lower case host names only, and sends the name as the label and as the host name.
 
