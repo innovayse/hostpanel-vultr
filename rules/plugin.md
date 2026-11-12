@@ -58,7 +58,11 @@ creates the plugin and the plugin has to compose itself. `Architecture/LayerDepe
   message text. The message is not even read.
 - **A rate limit (429) and a server error (5xx) are thrown**, never turned into an outcome.
 - **Every read of an answer is bounded**: by a size limit and by a deadline, so a slow or endless answer cannot hold a worker.
-- **A state change is waited for within a bounded time** and a change that has not happened by then is thrown.
+- **A state change is waited for within a bounded time** and a change that has not happened by then is thrown. For a
+  reinstall or a rebuild the host then retries a destructive call, which is why the README tells operators about it.
+- **Tags are written as a whole, so they are kept only as of the read.** Suspend and unsuspend read the tags and send
+  the full set back, because the instance PATCH replaces it; a tag added elsewhere in between is lost. This limit is
+  stated in the README and in the doc of `VultrTags.WithSuspended`, and the plugin does not try to hide it.
 - **A vendor word is read by its exact name** (a `switch` on constants), never with `Enum.TryParse`, which also accepts
   comma lists and numbers.
 - **Every operation is idempotent**, as the SDK contract states.

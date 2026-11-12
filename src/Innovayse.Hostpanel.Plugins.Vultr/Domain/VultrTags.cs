@@ -53,9 +53,11 @@ public static class VultrTags
 
     /// <summary>
     /// Builds the full tag set after a suspension or its lifting. Vultr replaces all tags of an instance at once, so
-    /// every other tag the instance carries is kept.
+    /// every other tag the instance carried when it was read is kept. A tag that someone else adds between that read
+    /// and the write that follows is not in <paramref name="tags"/> and is lost; the plugin has no way to close
+    /// that window.
     /// </summary>
-    /// <param name="tags">The tags the instance carries now.</param>
+    /// <param name="tags">The tags the instance carried when it was read.</param>
     /// <param name="suspended">
     /// <see langword="true"/> to mark the instance as suspended, <see langword="false"/> to remove the mark.
     /// </param>
