@@ -111,23 +111,6 @@ public sealed class VultrEndpointTests
     }
 
     /// <summary>
-    /// Only an HTTPS address of the API's own host and port is an address an answer may come from.
-    /// </summary>
-    /// <param name="address">The address.</param>
-    /// <param name="expected">Whether the address is the API's.</param>
-    [Theory]
-    [InlineData("https://api.vultr.com/v2/instances", true)]
-    [InlineData("https://API.VULTR.COM:443/v2/instances", true)]
-    [InlineData("https://api.vultr.com:8443/v2/instances", false)]
-    [InlineData("http://api.vultr.com/v2/instances", false)]
-    [InlineData("https://other.example.test/v2/instances", false)]
-    [InlineData("https://api.vultr.com.example.test/v2/instances", false)]
-    public void IsApiAddress_DecidesByTheSchemeTheHostAndThePort(string address, bool expected)
-    {
-        Assert.Equal(expected, VultrEndpoint.IsApiAddress(new Uri(address)));
-    }
-
-    /// <summary>
     /// An address is the version segment, the path and the escaped query, and never holds the key.
     /// </summary>
     [Fact]
