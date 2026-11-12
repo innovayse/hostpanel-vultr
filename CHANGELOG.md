@@ -6,6 +6,12 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The documentation now names the window in which a suspension can lose a tag added by someone else between the read
+  and the write of the tags, and says that a rebuild which times out is retried by the host as a second, destructive
+  reinstall.
+
 ## [1.0.0] - 2026-11-12
 
 ### Added

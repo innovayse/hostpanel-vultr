@@ -79,7 +79,12 @@ of the Hostpanel server has to be among them.
 - A create retry that finds its earlier instance still being created throws until the platform has finished.
 - A plan change that is interrupted leaves the instance changing state; the retry throws until the platform has settled and
   then answers `AlreadyApplied`.
-- Tags are replaced as a whole by Vultr, so a tag written by someone else between the read and the write can be lost.
+- Suspend and unsuspend read the tags of the instance and write the whole set back, because Vultr replaces the tags as
+  a whole. Every other tag is kept as of the read: a tag that someone else adds between the read and the write is lost.
+  The plugin cannot close this window, so tag an instance by hand only while no suspension is running.
+- A rebuild whose change the platform never shows within ninety seconds ends in an exception, and the host then retries
+  it. The retry reinstalls the system again and erases the disk again, so a rebuild that failed on a timeout can still
+  end as two reinstalls.
 - A listing that runs while instances are created or deleted follows the platform's own cursors.
 
 ## Assumptions to verify against a real account
