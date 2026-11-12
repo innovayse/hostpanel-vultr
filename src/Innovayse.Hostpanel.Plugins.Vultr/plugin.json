@@ -1,0 +1,39 @@
+{
+  "manifestVersion": 2,
+  "id": "vultr",
+  "name": "Vultr",
+  "version": "1.0.0",
+  "author": "Innovayse",
+  "description": "Virtual servers on Vultr: create, start, halt, reboot, suspend, unsuspend, delete, reinstall, upgrade the plan, usage, plan and system lists and instance listing.",
+  "type": "Provisioning",
+  "category": "Hosting / Provisioning",
+  "color": "#007bfc",
+  "tags": ["hosting", "provisioning", "virtual-server", "cloud", "vultr"],
+  "icon": "assets/icon.svg",
+  "entryPoint": "Innovayse.Hostpanel.Plugins.Vultr.Application.VultrProvisioningProvider",
+  "sdkVersion": "1.0",
+  "license": "Proprietary",
+  "minHostVersion": "0.4.0",
+  "permissions": [],
+  "documentationUrl": "https://github.com/innovayse/hostpanel-vultr#readme",
+  "supportUrl": "https://github.com/innovayse/hostpanel-vultr/issues",
+  "showInIntegrations": true,
+  "integrationsCategory": "Provisioning",
+  "capabilities": [
+    "virtualServer",
+    "virtualServerList"
+  ],
+  "serverModules": [
+    "vultr"
+  ],
+  "settings": [
+    {
+      "key": "region",
+      "label": "Region",
+      "type": "text",
+      "required": true,
+      "description": "The id of the Vultr region new servers are created in, for example ewr. Lower case letters and digits.",
+      "placeholder": "ewr"
+    }
+  ]
+}
