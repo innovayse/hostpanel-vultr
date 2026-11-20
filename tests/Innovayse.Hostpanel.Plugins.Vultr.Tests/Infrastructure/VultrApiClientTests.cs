@@ -129,20 +129,63 @@ public sealed class VultrApiClientTests
     }
 
     /// <summary>
-    /// A change carries its data as a JSON body, never in the address.
+    /// The traffic is read from the bandwidth address of the instance and only the outbound bytes of each day are
+    /// kept.
     /// </summary>
     [Fact]
-    public async Task SetTags_SendsAPatchWithTheTagsAsJson()
+    public async Task GetBandwidth_ReadsTheOutboundBytesOfEachDay()
     {
         var instance = Cloud.AddInstance("web-0142");
+        instance.OutgoingBytesByDay["2026-11-01"] = 40;
+        instance.OutgoingBytesByDay["2026-11-02"] = 2;
 
-        var result = await Client().SetTagsAsync(instance.Id, ["a", "b"], CancellationToken.None);
+        var result = await Client().GetBandwidthAsync(instance.Id, CancellationToken.None);
 
         var request = Assert.Single(Cloud.Requests);
         Assert.Null(result.Failure);
-        Assert.Equal(HttpMethod.Patch, request.Method);
-        Assert.Equal("{\"tags\":[\"a\",\"b\"]}", request.Body);
-        Assert.Equal(string.Empty, request.RawQuery);
+        Assert.Equal($"/v2/instances/{instance.Id}/bandwidth", request.Path);
+        Assert.Equal(40L, result.Value.OutgoingBytesByDay[new DateOnly(2026, 11, 1)]);
+        Assert.Equal(2L, result.Value.OutgoingBytesByDay[new DateOnly(2026, 11, 2)]);
+    }
+
+    /// <summary>
+    /// A day the plugin cannot read, a key that is no date or a missing or negative count, is left out.
+    /// </summary>
+    [Fact]
+    public async Task GetBandwidth_UnreadableDays_AreLeftOut()
+    {
+        var instance = Cloud.AddInstance("web-0142");
+        Cloud.Override = _ => FakeVultr.Json(
+            HttpStatusCode.OK,
+            new Dictionary<string, object?>
+            {
+                ["bandwidth"] = new Dictionary<string, object?>
+                {
+                    ["2026-11-01"] = new Dictionary<string, object?> { ["outgoing_bytes"] = 5L },
+                    ["yesterday"] = new Dictionary<string, object?> { ["outgoing_bytes"] = 6L },
+                    ["2026-11-02"] = new Dictionary<string, object?> { ["outgoing_bytes"] = -1L },
+                    ["2026-11-03"] = new Dictionary<string, object?>(),
+                    ["2026-11-04"] = null,
+                },
+            });
+
+        var result = await Client().GetBandwidthAsync(instance.Id, CancellationToken.None);
+
+        Assert.Null(result.Failure);
+        var day = Assert.Single(result.Value.OutgoingBytesByDay);
+        Assert.Equal(new DateOnly(2026, 11, 1), day.Key);
+        Assert.Equal(5L, day.Value);
+    }
+
+    /// <summary>
+    /// An instance the account does not hold is a not found result.
+    /// </summary>
+    [Fact]
+    public async Task GetBandwidth_UnknownInstance_IsNotFound()
+    {
+        var result = await Client().GetBandwidthAsync(Guid.NewGuid(), CancellationToken.None);
+
+        Assert.Equal(VultrFailure.NotFound, result.Failure);
     }
 
     /// <summary>

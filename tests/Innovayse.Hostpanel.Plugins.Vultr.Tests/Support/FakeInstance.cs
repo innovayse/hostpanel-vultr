@@ -52,6 +52,12 @@ internal sealed class FakeInstance
     public List<string> Tags { get; set; } = [];
 
     /// <summary>
+    /// Gets or sets the outbound traffic of each day the bandwidth call reports, keyed by the day as
+    /// <c>yyyy-MM-dd</c>, in bytes.
+    /// </summary>
+    public Dictionary<string, long> OutgoingBytesByDay { get; set; } = [];
+
+    /// <summary>
     /// Gets or sets the <c>main_ip</c> text.
     /// </summary>
     public string MainIp { get; set; } = "192.0.2.10";

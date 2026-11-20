@@ -21,6 +21,14 @@ public interface IVultrApi
     Task<VultrResult<VultrInstance>> GetInstanceAsync(Guid id, CancellationToken ct);
 
     /// <summary>
+    /// Reads the traffic of an instance, day by day.
+    /// </summary>
+    /// <param name="id">The platform's id of the instance.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The traffic, or <c>NotFound</c> when the account holds no instance under the id.</returns>
+    Task<VultrResult<VultrBandwidth>> GetBandwidthAsync(Guid id, CancellationToken ct);
+
+    /// <summary>
     /// Finds the instances that carry a label. Vultr does not keep labels unique, so there can be several.
     /// </summary>
     /// <param name="label">The label.</param>
@@ -108,15 +116,6 @@ public interface IVultrApi
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Success, or the refusal; <c>NotFound</c> when the account holds no such instance.</returns>
     Task<VultrResult> DeleteInstanceAsync(Guid id, CancellationToken ct);
-
-    /// <summary>
-    /// Replaces all tags of an instance.
-    /// </summary>
-    /// <param name="id">The platform's id of the instance.</param>
-    /// <param name="tags">Every tag the instance is to carry afterwards.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>Success, or the refusal.</returns>
-    Task<VultrResult> SetTagsAsync(Guid id, IReadOnlyList<string> tags, CancellationToken ct);
 
     /// <summary>
     /// Moves an instance to another plan and waits until it has settled on it.

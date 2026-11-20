@@ -6,6 +6,34 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Usage no longer fails as a whole when the bandwidth call of the platform fails. A failed call leaves the traffic
+  figure out while the rest of the usage is still answered.
+
+## [1.1.0] - 2026-11-20
+
+### Added
+
+- Usage now reports the outbound traffic used in the current calendar month, from `GET /instances/{id}/bandwidth`.
+  Processor load stays absent, because the API has no figure for it.
+
+### Changed
+
+- The suspended mark of an instance is kept in the host's plugin store, no longer in the tags of the instance, because
+  Vultr replaces all tags in one write and a tag written by someone else could be lost. The only tag the plugin writes
+  is `hostpanel-service-<service id>`, once, when it creates the instance, and it is never rewritten. The plugin takes
+  the plugin store in its constructor. An instance that an earlier version tagged `hostpanel-suspended` is not
+  recognised as suspended any more; no host called the plugin before this release. A terminate clears the marks of the
+  deleted instance.
+- A rebuild that is retried by the host after a timeout no longer erases the disk a second time. The plugin sets a
+  reinstalling mark in the plugin store before it sends the reinstall and clears it when the platform has refused the
+  call or the end of the reinstall has been seen. A retry that finds the mark waits until the instance has settled,
+  clears the mark and answers `Other` without sending a call, because the root password the platform generated was only
+  in the answer of the first call. The client asks for a new rebuild when it needs a password.
+- The plugin is built on `Hostpanel.Sdk` 3.10.0, pinned as `[3.10.0]`. `minHostVersion` is unchanged, because the plugin
+  uses no member that is new since 3.7.0.
+
 ## [1.0.1] - 2026-11-12
 
 ### Changed

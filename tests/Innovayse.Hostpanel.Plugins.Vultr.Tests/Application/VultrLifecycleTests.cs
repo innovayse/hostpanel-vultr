@@ -77,6 +77,25 @@ public sealed class VultrLifecycleTests
     }
 
     /// <summary>
+    /// A terminate clears the marks of the deleted instance, so the plugin store holds nothing of it.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_MarkedInstance_ClearsItsMarks()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
+        await Harness.MarkAsync(instance, VultrMark.Suspended);
+        await Harness.MarkAsync(instance, VultrMark.Reinstalling);
+
+        var result = await Harness.Provider.TerminateServerAsync(
+            Terminate(ProviderHarness.Reference(instance)),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.False(await Harness.IsMarkedAsync(instance, VultrMark.Suspended));
+        Assert.False(await Harness.IsMarkedAsync(instance, VultrMark.Reinstalling));
+    }
+
+    /// <summary>
     /// An instance the platform itself answers is not there is already terminated.
     /// </summary>
     [Fact]
@@ -211,6 +230,75 @@ public sealed class VultrLifecycleTests
     }
 
     /// <summary>
+    /// A reinstall that ended leaves no mark, so the next rebuild runs.
+    /// </summary>
+    [Fact]
+    public async Task Rebuild_Success_LeavesNoReinstallingMark()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+
+        await Harness.Provider.RebuildServerAsync(Rebuild(instance, "215"), CancellationToken.None);
+
+        Assert.False(await Harness.IsMarkedAsync(instance, VultrMark.Reinstalling));
+    }
+
+    /// <summary>
+    /// A reinstall the platform refuses was not run, so it leaves no mark either.
+    /// </summary>
+    [Fact]
+    public async Task Rebuild_RefusedByThePlatform_LeavesNoReinstallingMark()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.Override = request => request.Path.EndsWith("/reinstall", StringComparison.Ordinal)
+            ? FakeVultr.Error(HttpStatusCode.Forbidden)
+            : null;
+
+        var result = await Harness.Provider.RebuildServerAsync(Rebuild(instance, "215"), CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
+        Assert.False(await Harness.IsMarkedAsync(instance, VultrMark.Reinstalling));
+    }
+
+    /// <summary>
+    /// A reinstall whose end was never seen keeps its mark, and the host's retry does not erase the disk a second time:
+    /// it is answered Other without a call and clears the mark, so a new rebuild runs and answers a password.
+    /// </summary>
+    [Fact]
+    public async Task Rebuild_RetryAfterATimeout_DoesNotReinstallAgain()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.StaleReads = 1000;
+        await Assert.ThrowsAsync<VultrApiException>(
+            () => Harness.Provider.RebuildServerAsync(Rebuild(instance, "215"), CancellationToken.None));
+        Assert.True(await Harness.IsMarkedAsync(instance, VultrMark.Reinstalling));
+
+        var retry = await Harness.Provider.RebuildServerAsync(Rebuild(instance, "215"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Refused, retry.Outcome);
+        Assert.Equal(PanelRefusalReason.Other, retry.Reason);
+        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/reinstall"));
+        Assert.False(await Harness.IsMarkedAsync(instance, VultrMark.Reinstalling));
+    }
+
+    /// <summary>
+    /// A retry that finds the instance still changing state is thrown, so the host asks again, and keeps the mark.
+    /// </summary>
+    [Fact]
+    public async Task Rebuild_RetryWhileTheInstanceIsStillChanging_ThrowsAndKeepsTheMark()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        await Harness.MarkAsync(instance, VultrMark.Reinstalling);
+        instance.Status = "pending";
+
+        var thrown = await Assert.ThrowsAsync<VultrApiException>(
+            () => Harness.Provider.RebuildServerAsync(Rebuild(instance, "215"), CancellationToken.None));
+
+        Assert.Equal(VultrApiFailureKind.Unsettled, thrown.Kind);
+        Assert.True(await Harness.IsMarkedAsync(instance, VultrMark.Reinstalling));
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/reinstall"));
+    }
+
+    /// <summary>
     /// An answer that carries no password is refused with Other, not answered with an empty password, which would read
     /// as the requested password having been applied. The warning names the service only.
     /// </summary>
@@ -274,7 +362,7 @@ public sealed class VultrLifecycleTests
     public async Task Rebuild_SuspendedInstance_IsRefusedWithAccessDenied()
     {
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
-        instance.Tags.Add("hostpanel-suspended");
+        await Harness.MarkAsync(instance, VultrMark.Suspended);
 
         var result = await Harness.Provider.RebuildServerAsync(Rebuild(instance, "215"), CancellationToken.None);
 
@@ -393,7 +481,7 @@ public sealed class VultrLifecycleTests
     public async Task ChangePlan_SuspendedInstance_IsRefusedWithAccessDenied()
     {
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
-        instance.Tags.Add("hostpanel-suspended");
+        await Harness.MarkAsync(instance, VultrMark.Suspended);
 
         var result = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-2c-4gb"), CancellationToken.None);
 

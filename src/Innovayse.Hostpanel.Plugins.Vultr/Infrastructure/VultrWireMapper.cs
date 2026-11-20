@@ -1,3 +1,4 @@
+using System.Globalization;
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
@@ -12,6 +13,11 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure;
 /// </summary>
 internal static class VultrWireMapper
 {
+    /// <summary>
+    /// The format of the day a bandwidth entry is keyed by.
+    /// </summary>
+    private const string DayFormat = "yyyy-MM-dd";
+
     /// <summary>
     /// Maps an instance.
     /// </summary>
@@ -44,6 +50,35 @@ internal static class VultrWireMapper
             VultrSizes.FromMegabytes(wire.Ram),
             VultrSizes.FromGigabytes(wire.Disk),
             VultrSizes.FromGigabytes(wire.AllowedBandwidth));
+    }
+
+    /// <summary>
+    /// Maps the traffic of an instance. A day the plugin cannot read (a key that is not a date, a missing or negative
+    /// count) is left out, so a figure it cannot trust is never added up.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <returns>The outbound traffic of each day that could be read.</returns>
+    public static VultrBandwidth ToBandwidth(VultrBandwidthWire wire)
+    {
+        var days = new Dictionary<DateOnly, long>();
+        if (wire.Bandwidth is { } wireDays)
+        {
+            foreach (var (key, day) in wireDays)
+            {
+                var isDay = DateOnly.TryParseExact(
+                    key,
+                    DayFormat,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.None,
+                    out var date);
+                if (isDay && day?.OutgoingBytes is { } outgoing and >= 0)
+                {
+                    days[date] = outgoing;
+                }
+            }
+        }
+
+        return new VultrBandwidth(days);
     }
 
     /// <summary>

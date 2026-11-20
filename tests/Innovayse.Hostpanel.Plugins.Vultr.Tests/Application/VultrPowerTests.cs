@@ -67,7 +67,7 @@ public sealed class VultrPowerTests
     public async Task Start_SuspendedInstance_IsRefusedWithAccessDenied()
     {
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
-        instance.Tags.Add("hostpanel-suspended");
+        await Harness.MarkAsync(instance, VultrMark.Suspended);
 
         var result = await Harness.Provider.StartServerAsync(ProviderHarness.On(instance), CancellationToken.None);
 
@@ -207,7 +207,7 @@ public sealed class VultrPowerTests
     public async Task Reboot_SuspendedInstance_IsRefusedWithAccessDenied()
     {
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
-        instance.Tags.Add("hostpanel-suspended");
+        await Harness.MarkAsync(instance, VultrMark.Suspended);
 
         var result = await Harness.Provider.RebootServerAsync(ProviderHarness.On(instance), CancellationToken.None);
 
@@ -215,11 +215,11 @@ public sealed class VultrPowerTests
     }
 
     /// <summary>
-    /// A suspension tags the instance first and halts it second, and keeps the tags it already had, so a client cannot
-    /// start it between the two steps.
+    /// A suspension marks the instance in the plugin store first and halts it second, and writes no tag, so a client
+    /// cannot start it between the two steps and no tag of the instance is replaced.
     /// </summary>
     [Fact]
-    public async Task Suspend_RunningInstance_TagsBeforeItHaltsAndKeepsOtherTags()
+    public async Task Suspend_RunningInstance_MarksBeforeItHaltsAndLeavesTheTagsAlone()
     {
         var instance = Harness.Cloud.AddInstance("web-0142");
         instance.Tags.Add("customer-tag");
@@ -228,33 +228,34 @@ public sealed class VultrPowerTests
 
         var changes = Harness.Cloud.Requests.Where(request => request.Method != HttpMethod.Get).ToList();
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
-        Assert.Equal(HttpMethod.Patch, changes[0].Method);
-        Assert.Equal(HttpMethod.Post, changes[1].Method);
-        Assert.EndsWith("/halt", changes[1].Path, StringComparison.Ordinal);
-        Assert.Equal(new[] { "hostpanel-service-42", "customer-tag", "hostpanel-suspended" }, instance.Tags);
+        Assert.Single(changes);
+        Assert.EndsWith("/halt", changes[0].Path, StringComparison.Ordinal);
+        Assert.True(await Harness.IsMarkedAsync(instance, VultrMark.Suspended));
+        Assert.False(await Harness.IsMarkedAsync(instance, VultrMark.Suspended));
+        Assert.Equal(new[] { "hostpanel-service-42", "customer-tag" }, instance.Tags);
         Assert.Equal("stopped", instance.Power);
     }
 
     /// <summary>
-    /// A stopped instance is only tagged.
+    /// A stopped instance is only marked.
     /// </summary>
     [Fact]
-    public async Task Suspend_StoppedInstance_OnlyTags()
+    public async Task Suspend_StoppedInstance_OnlyMarks()
     {
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
 
         var result = await Harness.Provider.SuspendServerAsync(Suspend(instance), CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
-        Assert.Contains("hostpanel-suspended", instance.Tags);
+        Assert.True(await Harness.IsMarkedAsync(instance, VultrMark.Suspended));
         Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/halt"));
     }
 
     /// <summary>
-    /// A suspension whose halt failed leaves the tag in place, and the retry finishes it without tagging again.
+    /// A suspension whose halt failed leaves the mark in place, and the retry finishes the halt.
     /// </summary>
     [Fact]
-    public async Task Suspend_HaltFailsOnce_RetryFinishesWithoutTaggingAgain()
+    public async Task Suspend_HaltFailsOnce_RetryFinishesTheHalt()
     {
         var instance = Harness.Cloud.AddInstance("web-0142");
         Harness.Cloud.Override = request => request.Path.EndsWith("/halt", StringComparison.Ordinal)
@@ -268,17 +269,17 @@ public sealed class VultrPowerTests
 
         Assert.Equal(PanelOperationOutcome.Succeeded, retry.Outcome);
         Assert.Equal("stopped", instance.Power);
-        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
+        Assert.True(await Harness.IsMarkedAsync(instance, VultrMark.Suspended));
     }
 
     /// <summary>
-    /// Lifting a suspension removes the tag only, keeps the other tags, and does not start the instance.
+    /// Lifting a suspension clears the mark only, leaves the tags alone, and does not start the instance.
     /// </summary>
     [Fact]
-    public async Task Unsuspend_SuspendedInstance_RemovesTheTagAndLeavesItStopped()
+    public async Task Unsuspend_SuspendedInstance_ClearsTheMarkAndLeavesItStopped()
     {
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
-        instance.Tags.Add("hostpanel-suspended");
+        await Harness.MarkAsync(instance, VultrMark.Suspended);
         instance.Tags.Add("customer-tag");
 
         var result = await Harness.Provider.UnsuspendServerAsync(ProviderHarness.On(instance), CancellationToken.None);
@@ -300,7 +301,6 @@ public sealed class VultrPowerTests
         var result = await Harness.Provider.UnsuspendServerAsync(ProviderHarness.On(instance), CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.AlreadyApplied, result.Outcome);
-        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
     }
 
     /// <summary>

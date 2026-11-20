@@ -68,6 +68,19 @@ internal sealed class VultrApiClient : IVultrApi
     }
 
     /// <inheritdoc/>
+    public async Task<VultrResult<VultrBandwidth>> GetBandwidthAsync(Guid id, CancellationToken ct)
+    {
+        var call = VultrCall.Get(
+            VultrOperations.GetBandwidth,
+            VultrPaths.InstanceAction(id, VultrPaths.Bandwidth),
+            []);
+        var reply = await _sender.SendAsync<VultrBandwidthWire>(call, ct);
+        return reply.Failure is { } failure
+            ? VultrResult<VultrBandwidth>.Fail(failure)
+            : VultrResult<VultrBandwidth>.Accept(VultrWireMapper.ToBandwidth(reply.Value));
+    }
+
+    /// <inheritdoc/>
     public async Task<VultrResult<IReadOnlyList<VultrInstance>>> FindInstancesByLabelAsync(
         string label,
         CancellationToken ct)
@@ -208,13 +221,6 @@ internal sealed class VultrApiClient : IVultrApi
 
         await _waiter.WaitUntilGoneAsync(id, VultrOperations.DeleteInstance, VultrPolling.ChangeWait, ct);
         return sent;
-    }
-
-    /// <inheritdoc/>
-    public Task<VultrResult> SetTagsAsync(Guid id, IReadOnlyList<string> tags, CancellationToken ct)
-    {
-        var call = VultrCall.Patch(VultrOperations.SetTags, VultrPaths.Instance(id), new VultrTagsWire(tags));
-        return _sender.SendAsync(call, ct);
     }
 
     /// <inheritdoc/>

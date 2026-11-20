@@ -48,6 +48,11 @@ public static class VultrPaths
     public const string Reinstall = "reinstall";
 
     /// <summary>
+    /// The part of an instance path that names its traffic.
+    /// </summary>
+    public const string Bandwidth = "bandwidth";
+
+    /// <summary>
     /// Builds the path of one instance.
     /// </summary>
     /// <param name="id">The platform's id of the instance.</param>

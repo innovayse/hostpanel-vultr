@@ -21,18 +21,26 @@ internal sealed class VultrReadOperations
     private readonly TimeProvider _time;
 
     /// <summary>
+    /// The marks of the instances, which say whether one is suspended.
+    /// </summary>
+    private readonly IVultrMarks _marks;
+
+    /// <summary>
     /// Initializes the operations.
     /// </summary>
     /// <param name="time">The clock the usage figures are stamped with.</param>
-    public VultrReadOperations(TimeProvider time)
+    /// <param name="marks">The marks of the instances.</param>
+    public VultrReadOperations(TimeProvider time, IVultrMarks marks)
     {
         _time = time;
+        _marks = marks;
     }
 
     /// <summary>
-    /// Reads the figures the platform reports for an instance: the power state, the memory and disk of the plan, and
-    /// the traffic the plan allows in a month. The plugin reads no processor load, no memory or disk in use and no
-    /// traffic used from the answer for one instance, so those figures are absent.
+    /// Reads the figures the platform reports for an instance: the power state, the memory and disk of the plan, the
+    /// outbound traffic of the current calendar month (from the bandwidth call) and the traffic the plan allows in a
+    /// month. The platform reports no processor load and no memory or disk in use, so those figures are absent.
+    /// A bandwidth call the platform refuses leaves the traffic figure absent instead of failing the usage.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="service">The service and its instance.</param>
@@ -51,17 +59,21 @@ internal sealed class VultrReadOperations
         }
 
         var instance = loaded.Value;
+        var now = _time.GetUtcNow();
+        var bandwidth = await api.GetBandwidthAsync(instance.Id, ct);
+        long? used = bandwidth.Failure is null ? bandwidth.Value.OutgoingBytesInMonthOf(now) : null;
+        var suspended = await _marks.IsSetAsync(instance.Id, VultrMark.Suspended, ct);
         return ValueResult<VirtualServerUsage, PanelRefusalReason>.Done(
             new VirtualServerUsage(
-                instance.PowerState,
+                instance.PowerStateWhen(suspended),
                 null,
                 null,
                 instance.MemoryBytes,
                 null,
                 instance.DiskBytes,
-                null,
+                used,
                 instance.BandwidthBytes,
-                _time.GetUtcNow()));
+                now));
     }
 
     /// <summary>
@@ -152,14 +164,18 @@ internal sealed class VultrReadOperations
             return PanelAccountListResult.Refused(VultrErrors.ToRefusal(failure));
         }
 
-        var accounts = listed.Value.Items
-            .Select(instance => new PanelAccount(
+        var accounts = new List<PanelAccount>();
+        foreach (var instance in listed.Value.Items)
+        {
+            var suspended = await _marks.IsSetAsync(instance.Id, VultrMark.Suspended, ct);
+            accounts.Add(new PanelAccount(
                 instance.Reference,
                 instance.Label,
-                instance.IsSuspended ? PanelAccountStatus.Suspended : PanelAccountStatus.Active,
+                suspended ? PanelAccountStatus.Suspended : PanelAccountStatus.Active,
                 instance.PlanId,
-                null))
-            .ToList();
+                null));
+        }
+
         return PanelAccountListResult.Page(accounts, listed.Value.NextCursor);
     }
 

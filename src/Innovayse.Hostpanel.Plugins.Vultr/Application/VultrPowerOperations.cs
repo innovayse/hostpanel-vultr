@@ -1,7 +1,6 @@
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Innovayse.Hostpanel.Plugins.Vultr.Application.Interfaces;
-using Innovayse.Hostpanel.Plugins.Vultr.Domain;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
 using Microsoft.Extensions.Logging;
@@ -11,9 +10,9 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Application;
 /// <summary>
 /// Start, stop, reboot, suspend and unsuspend. Every operation reads the instance first and acts only when its state is
 /// not already the wanted one, so a repeat is a success. Vultr has no suspension the host can set: a suspended instance
-/// is halted and carries the <see cref="VultrTags.Suspended"/> tag, and a start, a reboot, a plan change, a reinstall
-/// and a system change are refused for it until the tag is removed. The tag is written before the halt, so a client
-/// cannot start an instance between the two steps.
+/// is halted and carries the <see cref="VultrMark.Suspended"/> mark in the plugin store, and a start, a reboot, a plan
+/// change, a reinstall and a system change are refused for it until the mark is cleared. The mark is set before the
+/// halt, so a client cannot start an instance between the two steps.
 /// </summary>
 internal sealed class VultrPowerOperations
 {
@@ -23,12 +22,19 @@ internal sealed class VultrPowerOperations
     private readonly ILogger _logger;
 
     /// <summary>
+    /// The marks of the instances, which say whether one is suspended.
+    /// </summary>
+    private readonly IVultrMarks _marks;
+
+    /// <summary>
     /// Initializes the operations.
     /// </summary>
     /// <param name="logger">Structured logger.</param>
-    public VultrPowerOperations(ILogger logger)
+    /// <param name="marks">The marks of the instances.</param>
+    public VultrPowerOperations(ILogger logger, IVultrMarks marks)
     {
         _logger = logger;
+        _marks = marks;
     }
 
     /// <summary>
@@ -53,7 +59,7 @@ internal sealed class VultrPowerOperations
         }
 
         var instance = loaded.Value;
-        if (instance.IsSuspended)
+        if (await _marks.IsSetAsync(instance.Id, VultrMark.Suspended, ct))
         {
             return VultrInstanceAccess.Suspended();
         }
@@ -129,7 +135,7 @@ internal sealed class VultrPowerOperations
         }
 
         var instance = loaded.Value;
-        if (instance.IsSuspended)
+        if (await _marks.IsSetAsync(instance.Id, VultrMark.Suspended, ct))
         {
             return VultrInstanceAccess.Suspended();
         }
@@ -150,13 +156,13 @@ internal sealed class VultrPowerOperations
     }
 
     /// <summary>
-    /// Suspends an instance: tags it, then halts it.
+    /// Suspends an instance: marks it, then halts it.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="service">The service and its instance.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// <c>AlreadyApplied</c> for an instance that is tagged and off, otherwise <c>Succeeded</c> once both steps are in
+    /// <c>AlreadyApplied</c> for an instance that is marked and off, otherwise <c>Succeeded</c> once both steps are in
     /// place.
     /// </returns>
     /// <exception cref="VultrApiException">
@@ -173,14 +179,9 @@ internal sealed class VultrPowerOperations
         var instance = loaded.Value;
         VultrInstanceAccess.RequireSettled(instance);
         var changed = false;
-        if (!instance.IsSuspended)
+        if (!await _marks.IsSetAsync(instance.Id, VultrMark.Suspended, ct))
         {
-            var marked = await api.SetTagsAsync(instance.Id, VultrTags.WithSuspended(instance.Tags, true), ct);
-            if (marked.Failure is { } notMarked)
-            {
-                return VultrInstanceAccess.ActionFor(notMarked);
-            }
-
+            await _marks.SetAsync(instance.Id, VultrMark.Suspended, true, ct);
             changed = true;
         }
 
@@ -204,13 +205,13 @@ internal sealed class VultrPowerOperations
     }
 
     /// <summary>
-    /// Lifts a suspension by removing the tag. The instance stays off until the host starts it.
+    /// Lifts a suspension by clearing the mark. The instance stays off until the host starts it.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="service">The service and its instance.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// <c>AlreadyApplied</c> for an instance that is not tagged, otherwise the outcome of removing the tag.
+    /// <c>AlreadyApplied</c> for an instance that is not marked, otherwise <c>Succeeded</c> once the mark is cleared.
     /// </returns>
     /// <exception cref="VultrApiException">
     /// The platform answered something that leaves the outcome unknown.
@@ -224,17 +225,13 @@ internal sealed class VultrPowerOperations
         }
 
         var instance = loaded.Value;
-        if (!instance.IsSuspended)
+        if (!await _marks.IsSetAsync(instance.Id, VultrMark.Suspended, ct))
         {
             return PanelActionResult.AlreadyDone();
         }
 
-        var cleared = await api.SetTagsAsync(instance.Id, VultrTags.WithSuspended(instance.Tags, false), ct);
-        if (cleared.Failure is null)
-        {
-            _logger.LogInformation("Vultr instance of service {ServiceId} unsuspended.", service.ServiceId);
-        }
-
-        return VultrInstanceAccess.ActionFor(cleared, PanelActionResult.Done());
+        await _marks.SetAsync(instance.Id, VultrMark.Suspended, false, ct);
+        _logger.LogInformation("Vultr instance of service {ServiceId} unsuspended.", service.ServiceId);
+        return PanelActionResult.Done();
     }
 }
