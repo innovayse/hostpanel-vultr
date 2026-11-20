@@ -231,7 +231,7 @@ public sealed class VultrPowerTests
         Assert.Single(changes);
         Assert.EndsWith("/halt", changes[0].Path, StringComparison.Ordinal);
         Assert.True(await Harness.IsMarkedAsync(instance, VultrMark.Suspended));
-        Assert.False(await Harness.IsMarkedAsync(instance, VultrMark.Suspended));
+        Assert.False(await Harness.IsMarkedAsync(instance, VultrMark.Reinstalling));
         Assert.Equal(new[] { "hostpanel-service-42", "customer-tag" }, instance.Tags);
         Assert.Equal("stopped", instance.Power);
     }
