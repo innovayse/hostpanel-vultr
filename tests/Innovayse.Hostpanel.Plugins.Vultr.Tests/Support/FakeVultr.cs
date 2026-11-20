@@ -417,6 +417,7 @@ internal sealed class FakeVultr : HttpMessageHandler
             ("GET", ["instances"]) => ListInstances(request),
             ("POST", ["instances"]) => CreateInstance(request),
             ("GET", ["instances", var id]) => WithInstance(id, ReadInstance),
+            ("GET", ["instances", var id, "bandwidth"]) => WithInstance(id, Bandwidth),
             ("PATCH", ["instances", var id]) => WithInstance(id, instance => Patch(instance, request)),
             ("DELETE", ["instances", var id]) => WithInstance(id, Delete),
             ("POST", ["instances", var id, var action]) => WithInstance(id, instance => RunAction(instance, action)),
@@ -513,7 +514,20 @@ internal sealed class FakeVultr : HttpMessageHandler
     }
 
     /// <summary>
-    /// Changes an instance from the body of an update call: its tags, its plan or its system.
+    /// Answers the traffic of an instance: the outbound and a fixed inbound figure of each day it holds.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <returns>The answer.</returns>
+    private static HttpResponseMessage Bandwidth(FakeInstance instance)
+    {
+        var days = instance.OutgoingBytesByDay.ToDictionary(
+            day => day.Key,
+            day => new Dictionary<string, object?> { ["incoming_bytes"] = 1L, ["outgoing_bytes"] = day.Value });
+        return Json(HttpStatusCode.OK, new Dictionary<string, object?> { ["bandwidth"] = days });
+    }
+
+    /// <summary>
+    /// Changes an instance from the body of an update call: its plan or its system.
     /// </summary>
     /// <param name="instance">The instance.</param>
     /// <param name="request">The request.</param>
@@ -522,11 +536,6 @@ internal sealed class FakeVultr : HttpMessageHandler
     {
         using var body = JsonDocument.Parse(request.Body);
         var root = body.RootElement;
-        if (root.TryGetProperty("tags", out var tags))
-        {
-            instance.Tags = tags.EnumerateArray().Select(tag => tag.GetString() ?? string.Empty).ToList();
-        }
-
         if (root.TryGetProperty("plan", out var planElement))
         {
             var plan = Plans.FirstOrDefault(candidate => candidate.Id == planElement.GetString());

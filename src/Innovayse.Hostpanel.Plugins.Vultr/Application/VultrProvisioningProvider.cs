@@ -2,11 +2,13 @@ using Hostpanel.Sdk.Base;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.Results;
+using Hostpanel.Sdk.Plugins.Store;
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.Vultr.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain;
 using Innovayse.Hostpanel.Plugins.Vultr.Infrastructure;
 using Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Configuration;
+using Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
@@ -71,11 +73,13 @@ public sealed class VultrProvisioningProvider : ProvisioningProviderBase, IVirtu
     /// </param>
     /// <param name="logger">Structured logger.</param>
     /// <param name="transport">The host's transport, which creates the client every request is sent on.</param>
+    /// <param name="store">The host's plugin-wide store, where the marks of the instances are kept.</param>
     public VultrProvisioningProvider(
         IConfiguration configuration,
         ILogger<VultrProvisioningProvider> logger,
-        IPanelTransport transport)
-        : this(configuration, logger, transport, TimeProvider.System)
+        IPanelTransport transport,
+        IPluginStore store)
+        : this(configuration, logger, transport, store, TimeProvider.System)
     {
     }
 
@@ -85,19 +89,22 @@ public sealed class VultrProvisioningProvider : ProvisioningProviderBase, IVirtu
     /// <param name="configuration">The configuration the host composed for this plugin.</param>
     /// <param name="logger">Structured logger.</param>
     /// <param name="transport">The host's transport.</param>
+    /// <param name="store">The host's plugin-wide store.</param>
     /// <param name="time">The clock the waits and the usage figures are measured on.</param>
     internal VultrProvisioningProvider(
         IConfiguration configuration,
         ILogger<VultrProvisioningProvider> logger,
         IPanelTransport transport,
+        IPluginStore store,
         TimeProvider time)
         : base(PluginId, configuration, logger)
     {
         _transport = transport;
         _time = time;
-        _power = new VultrPowerOperations(logger);
-        _lifecycle = new VultrLifecycleOperations(logger);
-        _reads = new VultrReadOperations(time);
+        var marks = new VultrMarkStore(store);
+        _power = new VultrPowerOperations(logger, marks);
+        _lifecycle = new VultrLifecycleOperations(logger, marks);
+        _reads = new VultrReadOperations(time, marks);
     }
 
     /// <inheritdoc/>

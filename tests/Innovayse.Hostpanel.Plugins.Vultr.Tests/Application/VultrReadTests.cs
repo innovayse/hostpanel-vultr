@@ -2,6 +2,7 @@ using System.Net;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.VirtualServers;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Application;
@@ -17,13 +18,17 @@ public sealed class VultrReadTests
     private ProviderHarness Harness { get; } = new();
 
     /// <summary>
-    /// The usage reports the power state, the memory and disk of the plan and the traffic the plan allows, in bytes,
-    /// stamped with the clock, and reports nothing the platform does not give.
+    /// The usage reports the power state, the outbound traffic of the current month, the memory and disk of the plan and
+    /// the traffic the plan allows, in bytes, stamped with the clock, and reports nothing the platform does not give.
+    /// The days of other months are not added.
     /// </summary>
     [Fact]
     public async Task Usage_KnownInstance_ReportsWhatThePlatformGives()
     {
         var instance = Harness.Cloud.AddInstance("web-0142");
+        instance.OutgoingBytesByDay["2026-10-31"] = 900;
+        instance.OutgoingBytesByDay["2026-11-01"] = 1_000;
+        instance.OutgoingBytesByDay["2026-11-10"] = 2_500;
 
         var result = await Harness.Provider.GetServerUsageAsync(ProviderHarness.On(instance), CancellationToken.None);
 
@@ -36,8 +41,21 @@ public sealed class VultrReadTests
         Assert.Null(usage.CpuPercent);
         Assert.Null(usage.MemoryUsedBytes);
         Assert.Null(usage.DiskUsedBytes);
-        Assert.Null(usage.BandwidthUsedBytes);
+        Assert.Equal(3_500L, usage.BandwidthUsedBytes);
         Assert.Equal(ProviderHarness.Now, usage.ReadAt);
+    }
+
+    /// <summary>
+    /// An instance with no traffic reported has used none.
+    /// </summary>
+    [Fact]
+    public async Task Usage_NoTrafficReported_ReportsZeroBytesUsed()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+
+        var result = await Harness.Provider.GetServerUsageAsync(ProviderHarness.On(instance), CancellationToken.None);
+
+        Assert.Equal(0L, result.Value!.BandwidthUsedBytes);
     }
 
     /// <summary>
@@ -47,11 +65,33 @@ public sealed class VultrReadTests
     public async Task Usage_SuspendedInstance_ShowsSuspended()
     {
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
-        instance.Tags.Add("hostpanel-suspended");
+        await Harness.MarkAsync(instance, VultrMark.Suspended);
 
         var result = await Harness.Provider.GetServerUsageAsync(ProviderHarness.On(instance), CancellationToken.None);
 
         Assert.Equal(VirtualServerPowerState.Suspended, result.Value!.State);
+    }
+
+    /// <summary>
+    /// A refused read of the bandwidth leaves the traffic figure out and does not fail the usage: the power state and
+    /// the figures of the plan are still reported.
+    /// </summary>
+    [Fact]
+    public async Task Usage_BandwidthRefused_ReportsNoTrafficInsteadOfFailing()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        instance.OutgoingBytesByDay["2026-11-10"] = 2_500;
+        Harness.Cloud.Override = request => request.Path.EndsWith("/bandwidth", StringComparison.Ordinal)
+            ? FakeVultr.Error(HttpStatusCode.NotFound)
+            : null;
+
+        var result = await Harness.Provider.GetServerUsageAsync(ProviderHarness.On(instance), CancellationToken.None);
+
+        var usage = result.Value!;
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal(VirtualServerPowerState.Running, usage.State);
+        Assert.Equal(1024L * 1024 * 1024, usage.MemoryLimitBytes);
+        Assert.Null(usage.BandwidthUsedBytes);
     }
 
     /// <summary>
@@ -185,7 +225,7 @@ public sealed class VultrReadTests
     public async Task ListServers_FirstPage_ListsInstancesWithTheCursorOfTheNext()
     {
         var first = Harness.Cloud.AddInstance("web-0142");
-        Harness.Cloud.AddInstance("web-0143", "stopped").Tags.Add("hostpanel-suspended");
+        await Harness.MarkAsync(Harness.Cloud.AddInstance("web-0143", "stopped"), VultrMark.Suspended);
         Harness.Cloud.PageLimit = 1;
 
         var server = ProviderHarness.Server();

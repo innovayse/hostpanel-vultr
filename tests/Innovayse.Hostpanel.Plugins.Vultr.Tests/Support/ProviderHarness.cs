@@ -1,6 +1,9 @@
 using Hostpanel.Sdk.Plugins.Provisioning;
+using Hostpanel.Sdk.Plugins.Store;
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.Vultr.Application;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 using Microsoft.Extensions.Configuration;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
@@ -54,6 +57,7 @@ internal sealed class ProviderHarness
         Transport = new FakePanelTransport(Cloud);
         Log = new RecordingLogger<VultrProvisioningProvider>();
         Clock = new SteppingClock(Now);
+        Store = new InMemoryPluginStore();
         var settings = new Dictionary<string, string?>();
         if (region is not null)
         {
@@ -64,6 +68,7 @@ internal sealed class ProviderHarness
             new ConfigurationBuilder().AddInMemoryCollection(settings).Build(),
             Log,
             Transport,
+            Store,
             Clock);
     }
 
@@ -81,6 +86,11 @@ internal sealed class ProviderHarness
     /// Gets the logger the provider writes to.
     /// </summary>
     public RecordingLogger<VultrProvisioningProvider> Log { get; }
+
+    /// <summary>
+    /// Gets the plugin store the provider keeps its marks in.
+    /// </summary>
+    public InMemoryPluginStore Store { get; }
 
     /// <summary>
     /// Gets the clock, which counts the pauses and shows how long the plugin waited.
@@ -130,6 +140,28 @@ internal sealed class ProviderHarness
     public static PanelAccountContext OnUnknown()
     {
         return new PanelAccountContext(Server(), Service("00000000-0000-4000-8000-999999999999"));
+    }
+
+    /// <summary>
+    /// Tells whether the provider has a mark set on an instance, by reading the store the way the provider does.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <param name="mark">The mark.</param>
+    /// <returns><see langword="true"/> when the mark is set.</returns>
+    public async Task<bool> IsMarkedAsync(FakeInstance instance, VultrMark mark)
+    {
+        return await Store.GetAsync(VultrMarkKeys.For(instance.Id, mark), CancellationToken.None) is not null;
+    }
+
+    /// <summary>
+    /// Sets a mark on an instance, as if the provider had set it earlier.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <param name="mark">The mark.</param>
+    /// <returns>A task that completes when the mark is in the store.</returns>
+    public Task MarkAsync(FakeInstance instance, VultrMark mark)
+    {
+        return Store.SetAsync(VultrMarkKeys.For(instance.Id, mark), VultrMarkKeys.SetValue, CancellationToken.None);
     }
 
     /// <summary>

@@ -26,12 +26,20 @@ internal sealed class VultrLifecycleOperations
     private readonly ILogger _logger;
 
     /// <summary>
+    /// The marks of the instances: a rebuild is refused for a suspended one and a reinstall that was started is
+    /// remembered, so it is not run twice; a deleted instance loses its marks.
+    /// </summary>
+    private readonly IVultrMarks _marks;
+
+    /// <summary>
     /// Initializes the operations.
     /// </summary>
     /// <param name="logger">Structured logger.</param>
-    public VultrLifecycleOperations(ILogger logger)
+    /// <param name="marks">The marks of the instances.</param>
+    public VultrLifecycleOperations(ILogger logger, IVultrMarks marks)
     {
         _logger = logger;
+        _marks = marks;
     }
 
     /// <summary>
@@ -158,18 +166,28 @@ internal sealed class VultrLifecycleOperations
         var deleted = await api.DeleteInstanceAsync(id, ct);
         if (deleted.Failure is { } failure)
         {
-            return failure == VultrFailure.NotFound
-                ? PanelActionResult.AlreadyDone()
-                : PanelActionResult.Refused(VultrErrors.ToRefusal(failure));
+            if (failure != VultrFailure.NotFound)
+            {
+                return PanelActionResult.Refused(VultrErrors.ToRefusal(failure));
+            }
+
+            await _marks.ClearAsync(id, ct);
+            return PanelActionResult.AlreadyDone();
         }
 
+        await _marks.ClearAsync(id, ct);
         _logger.LogInformation("Vultr instance of service {ServiceId} deleted.", service.ServiceId);
         return PanelActionResult.Done();
     }
 
     /// <summary>
     /// Reinstalls an instance from an image, erasing its disk. An image that is the system the instance already runs is
-    /// reinstalled; any other image is installed in its place.
+    /// reinstalled; any other image is installed in its place. The plugin sets <see cref="VultrMark.Reinstalling"/>
+    /// before it sends the call and clears it when the platform has refused the call or the reinstall has been seen to
+    /// end. A call that is thrown (the platform did not show the end in time) leaves the mark, because the disk may
+    /// already be erased and a repeat must not erase it again: the repeat waits until the instance has settled, clears
+    /// the mark and answers <c>Other</c>, because the root password the platform generated was only in the answer of the
+    /// first call and is lost. The client asks for a new rebuild if a password is needed.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="context">The instance and the image.</param>
@@ -177,7 +195,8 @@ internal sealed class VultrLifecycleOperations
     /// <returns>
     /// The root password the platform generated, or a refusal. An answer that carries no password is refused with
     /// <c>Other</c>, because a missing password would read as the requested one having been applied, which Vultr never
-    /// does; the disk has been erased by then, and a repeat reinstalls the system and answers the password.
+    /// does; the disk has been erased by then, and a new rebuild reinstalls the system and answers the password. A
+    /// repeat of a reinstall that was started and not seen to end is refused with <c>Other</c> and sends no call.
     /// </returns>
     /// <exception cref="VultrApiException">
     /// The platform answered something that leaves the outcome unknown, the instance is changing state, or it did not
@@ -195,7 +214,7 @@ internal sealed class VultrLifecycleOperations
         }
 
         var instance = loaded.Value;
-        if (instance.IsSuspended)
+        if (await _marks.IsSetAsync(instance.Id, VultrMark.Suspended, ct))
         {
             return VultrInstanceAccess.Suspended<VirtualServerRootPassword>();
         }
@@ -206,6 +225,15 @@ internal sealed class VultrLifecycleOperations
         }
 
         VultrInstanceAccess.RequireSettled(instance);
+        if (await _marks.IsSetAsync(instance.Id, VultrMark.Reinstalling, ct))
+        {
+            await _marks.SetAsync(instance.Id, VultrMark.Reinstalling, false, ct);
+            _logger.LogWarning(
+                "Vultr reinstall of service {ServiceId} was started earlier and is not run again.",
+                context.Service.ServiceId);
+            return ValueResult<VirtualServerRootPassword, PanelRefusalReason>.Refused(PanelRefusalReason.Other);
+        }
+
         var image = await api.FindImageAsync(osId, ct);
         if (image.Failure is { } imageFailure)
         {
@@ -214,9 +242,11 @@ internal sealed class VultrLifecycleOperations
                 : VultrInstanceAccess.ValueFor<VirtualServerRootPassword>(imageFailure);
         }
 
+        await _marks.SetAsync(instance.Id, VultrMark.Reinstalling, true, ct);
         var rebuilt = instance.OsId == osId
             ? await api.ReinstallAsync(instance.Id, ct)
             : await api.ChangeSystemAsync(instance.Id, osId, ct);
+        await _marks.SetAsync(instance.Id, VultrMark.Reinstalling, false, ct);
         if (rebuilt.Failure is { } failure)
         {
             return VultrInstanceAccess.ValueFor<VirtualServerRootPassword>(failure);
@@ -260,7 +290,7 @@ internal sealed class VultrLifecycleOperations
         }
 
         var instance = loaded.Value;
-        if (instance.IsSuspended)
+        if (await _marks.IsSetAsync(instance.Id, VultrMark.Suspended, ct))
         {
             return VultrInstanceAccess.Suspended();
         }

@@ -42,9 +42,9 @@ public static class VultrOperations
     public const string DeleteInstance = "delete instance";
 
     /// <summary>
-    /// Replaces the tags of an instance.
+    /// Reads the traffic of one instance.
     /// </summary>
-    public const string SetTags = "set tags";
+    public const string GetBandwidth = "get bandwidth";
 
     /// <summary>
     /// Powers an instance on.

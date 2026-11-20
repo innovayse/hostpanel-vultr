@@ -9,7 +9,7 @@ published by Innovayse. It is an external plugin: a separate .NET class library 
 
 - Plugin id: `vultr`, type `Provisioning`, capabilities `virtualServer` and `virtualServerList`, server module `vultr`,
   manifest version 2.
-- SDK: `Hostpanel.Sdk` **3.7.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.10.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
 
@@ -24,13 +24,13 @@ example `vc2-1c-1gb`), an image is a Vultr operating system, identified by its n
 | Create | `GET /instances?label=`, `GET /plans`, `GET /os`, `POST /instances` | Keyed on the label and a tag. The plugin tags the instance `hostpanel-service-<service id>`. Vultr does not keep labels unique, so the plugin looks the label up first: an instance that holds the label and carries the tag of the same service is the earlier attempt (`AlreadyApplied` with its reference); an instance that holds the label without that tag makes the name `NameInvalid`. The plan (in the region of the settings) and the system are looked up first (`PackageUnknown`, `ImageUnknown`). The paid automatic backups are sent as `disabled`. The call waits until the instance is active, powered on and up, and answers its addresses and the root password from the create answer. An earlier attempt that is still being created is not answered but thrown, so the host asks again once its state is final. An SSH key is authorized for root through cloud-init user data. |
 | Start, stop | `POST /instances/{id}/start`, `.../halt` | The state is read first; an instance already in the wanted state is `AlreadyApplied`. After the call the plugin waits until the platform shows the state. An instance that is changing state makes the call throw so the host retries. |
 | Reboot | `POST /instances/{id}/reboot` | Not waited for, because the platform shows no state that changes. A stopped instance is refused (`Other`). |
-| Suspend, unsuspend | `PATCH /instances/{id}` tags, `halt` | Suspend writes the tag `hostpanel-suspended` first, then halts the instance. Start, reboot, plan change, reinstall are refused with `AccessDenied` while the tag is set. Unsuspend removes the tag and does not start the instance. All other tags are kept. |
+| Suspend, unsuspend | plugin store, `halt` | Suspend sets the suspended mark in the plugin store first, then halts the instance. Start, reboot, plan change, reinstall are refused with `AccessDenied` while the mark is set. Unsuspend clears the mark and does not start the instance. No tag is written. |
 | Terminate | `DELETE /instances/{id}` | Really deletes the instance and waits until the platform no longer holds it. Only the platform's own 404 answer, whose body repeats the status 404, counts as already gone (`AlreadyApplied`). |
 | Rebuild | `POST /instances/{id}/reinstall`, or `PATCH /instances/{id}` with `os_id` | The system the instance runs is reinstalled; another system is installed in its place. Erases the disk. Answers the root password the answer carries; an answer without one is refused (`Other`). The wait takes the instance as up only after it has been seen to change, because the platform may go on showing the old state for a moment. |
 | Change plan | `PATCH /instances/{id}` with `plan` | The plan is looked up in the region of the instance. A plan with a smaller disk than the instance has is refused (`Other`), because a disk cannot shrink. Waits until the platform shows the instance settled on the plan. |
 | Reset root password | none | The API has no call for it. A known instance answers `NotSupported`. |
 | Console | none | The API has no call for it. A known instance answers `NotSupported`. |
-| Usage | `GET /instances/{id}` | Power state, the memory and disk of the plan and the monthly traffic the plan allows, in bytes. No processor or in use figures. |
+| Usage | `GET /instances/{id}`, `GET /instances/{id}/bandwidth` | Power state, the memory and disk of the plan, the outbound traffic of the current calendar month (UTC) and the monthly traffic the plan allows, in bytes. No processor or in use figures. |
 | Plans, images | `GET /plans`, `GET /os` | Every page is read. Plans the region of the settings does not offer, and systems that need more than an id (uploaded images, snapshots, backups, applications), are left out. |
 | List servers | `GET /instances` | Pages of 100; the cursor is the one Vultr hands out. |
 | Test connection | `GET /instances` | Never throws for a platform that cannot be reached. The count is `meta.total`; Vultr reports no version. |
@@ -79,12 +79,18 @@ of the Hostpanel server has to be among them.
 - A create retry that finds its earlier instance still being created throws until the platform has finished.
 - A plan change that is interrupted leaves the instance changing state; the retry throws until the platform has settled and
   then answers `AlreadyApplied`.
-- Suspend and unsuspend read the tags of the instance and write the whole set back, because Vultr replaces the tags as
-  a whole. Every other tag is kept as of the read: a tag that someone else adds between the read and the write is lost.
-  The plugin cannot close this window, so tag an instance by hand only while no suspension is running.
-- A rebuild whose change the platform never shows within ninety seconds ends in an exception, and the host then retries
-  it. The retry reinstalls the system again and erases the disk again, so a rebuild that failed on a timeout can still
-  end as two reinstalls.
+- **Marks live in the plugin store, not in tags.** Vultr replaces all tags of an instance in one write, so a mark kept in
+  a tag could be lost when someone else wrote a tag. The plugin takes the host's plugin-wide store in its constructor and
+  keeps the keys `instance:<id>:suspended` and `instance:<id>:reinstalling`, which are present or absent. The only tag the
+  plugin writes is `hostpanel-service-<service id>`, once, at creation. A terminate clears the marks of the instance.
+- **A rebuild is not erased twice.** The plugin sets the reinstalling mark before it sends the reinstall and clears it when
+  the platform refused the call or the end of the reinstall was seen. A rebuild whose change the platform never shows
+  within ninety seconds ends in an exception and the mark stays, because the disk may already be erased. The host's retry
+  waits until the instance has settled, clears the mark and is refused with `Other` without a call, since the generated
+  root password was only in the answer of the first call; the client asks for a new rebuild to get a password. If the
+  first call never reached the platform, the retry is refused the same way and nothing is lost but one more request.
+- **Account id label.** Vultr needs no `serverAccountIdLabel`: one server record is one account and the plugin never asks
+  the host for an account id.
 - A listing that runs while instances are created or deleted follows the platform's own cursors.
 
 ## Assumptions to verify against a real account
@@ -100,7 +106,11 @@ against the real API. These points have not been checked and have to be before t
   `active` with `power_status` `running` and `server_status` `ok`, `main_ip` being `0.0.0.0` until an address is assigned.
 - `start`, `halt` and `reboot` answer `204`; `reinstall` answers `202` with an `instance` that carries `default_password`;
   `DELETE` answers `204` and a later read answers the platform's own `404`.
-- `PATCH /instances/{id}` takes `tags` (replacing all of them), `plan` (an upgrade; a disk cannot shrink) and `os_id`
+- `GET /instances/{id}/bandwidth` answers `{"bandwidth": {"yyyy-MM-dd": {"incoming_bytes": n, "outgoing_bytes": n}}}`; the
+  plugin adds up `outgoing_bytes` of the days of the current UTC month, as Vultr counts outbound traffic against the
+  allowance. That the period the platform bills is the calendar month, and that the days of the month are all in the
+  answer, has to be seen on a real account.
+- `PATCH /instances/{id}` takes `plan` (an upgrade; a disk cannot shrink) and `os_id`
   (installing that system and erasing the disk), and answers `202` with an `instance`.
 - An instance moved to a new plan shows `status` `resizing` and then `active` with the new `plan`; whether it keeps running
   or must be started afterwards is not assumed, the plugin waits for the plan and a settled state only.

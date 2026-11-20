@@ -50,11 +50,6 @@ public sealed record VultrInstance(
     public string Reference => VultrReferences.Format(Id);
 
     /// <summary>
-    /// Gets a value indicating whether the host suspended the instance.
-    /// </summary>
-    public bool IsSuspended => VultrTags.IsSuspended(Tags);
-
-    /// <summary>
     /// Gets a value indicating whether the instance is in no change of state, so an operation can act on it.
     /// </summary>
     public bool IsSettled =>
@@ -69,30 +64,29 @@ public sealed record VultrInstance(
         && ServerStatus == VultrServerStatus.Ok;
 
     /// <summary>
-    /// Gets the power state the host shows: suspended wins over the platform's status; a state in between is shown as
-    /// provisioning.
+    /// Works out the power state the host shows: suspended wins over the platform's status; a state in between is
+    /// shown as provisioning.
     /// </summary>
-    public VirtualServerPowerState? PowerState
+    /// <param name="suspended">Whether the host suspended the instance, which the platform does not know.</param>
+    /// <returns>The power state, or <see langword="null"/> when the platform's state cannot be shown.</returns>
+    public VirtualServerPowerState? PowerStateWhen(bool suspended)
     {
-        get
+        if (suspended || Status == VultrInstanceStatus.Suspended)
         {
-            if (IsSuspended || Status == VultrInstanceStatus.Suspended)
-            {
-                return VirtualServerPowerState.Suspended;
-            }
-
-            if (Status is VultrInstanceStatus.Pending or VultrInstanceStatus.Resizing
-                || ServerStatus is VultrServerStatus.InstallingBooting or VultrServerStatus.Locked)
-            {
-                return VirtualServerPowerState.Provisioning;
-            }
-
-            return PowerStatus switch
-            {
-                VultrPowerStatus.Running => VirtualServerPowerState.Running,
-                VultrPowerStatus.Stopped => VirtualServerPowerState.Stopped,
-                _ => null,
-            };
+            return VirtualServerPowerState.Suspended;
         }
+
+        if (Status is VultrInstanceStatus.Pending or VultrInstanceStatus.Resizing
+            || ServerStatus is VultrServerStatus.InstallingBooting or VultrServerStatus.Locked)
+        {
+            return VirtualServerPowerState.Provisioning;
+        }
+
+        return PowerStatus switch
+        {
+            VultrPowerStatus.Running => VirtualServerPowerState.Running,
+            VultrPowerStatus.Stopped => VirtualServerPowerState.Stopped,
+            _ => null,
+        };
     }
 }

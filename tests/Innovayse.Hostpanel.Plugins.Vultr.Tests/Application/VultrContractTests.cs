@@ -1,6 +1,7 @@
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.VirtualServers;
+using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 
 namespace Innovayse.Hostpanel.Plugins.Vultr.Tests.Application;
@@ -88,7 +89,7 @@ public sealed class VultrContractTests
             CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.Succeeded, first.Outcome);
-        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
+        Assert.True(await Harness.IsMarkedAsync(instance, VultrMark.Suspended));
         Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/halt"));
     }
 
@@ -99,7 +100,7 @@ public sealed class VultrContractTests
     public async Task Unsuspend_Repeated_UnsuspendsOnce()
     {
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
-        instance.Tags.Add("hostpanel-suspended");
+        await Harness.MarkAsync(instance, VultrMark.Suspended);
 
         var first = await VirtualServerContract.AssertUnsuspendIsIdempotentAsync(
             Harness.Provider,
@@ -108,7 +109,7 @@ public sealed class VultrContractTests
             CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.Succeeded, first.Outcome);
-        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
+        Assert.False(await Harness.IsMarkedAsync(instance, VultrMark.Suspended));
     }
 
     /// <summary>
@@ -191,7 +192,7 @@ public sealed class VultrContractTests
     public async Task Start_SuspendedServer_IsRefusedWithAccessDenied()
     {
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
-        instance.Tags.Add("hostpanel-suspended");
+        await Harness.MarkAsync(instance, VultrMark.Suspended);
 
         await VirtualServerContract.AssertSuspendedServerIsNotStartedAsync(
             Harness.Provider,

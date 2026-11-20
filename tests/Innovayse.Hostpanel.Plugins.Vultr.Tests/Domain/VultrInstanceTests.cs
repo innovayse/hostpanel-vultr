@@ -20,13 +20,11 @@ public sealed class VultrInstanceTests
     /// <param name="status">The status.</param>
     /// <param name="power">The power status.</param>
     /// <param name="server">The server status.</param>
-    /// <param name="tags">The tags.</param>
     /// <returns>The instance.</returns>
     private static VultrInstance Instance(
         VultrInstanceStatus status,
         VultrPowerStatus power,
-        VultrServerStatus server,
-        params string[] tags)
+        VultrServerStatus server)
     {
         return new VultrInstance(
             SampleId,
@@ -37,7 +35,7 @@ public sealed class VultrInstanceTests
             "vc2-1c-1gb",
             215,
             "ewr",
-            tags,
+            [],
             "192.0.2.10",
             null,
             null,
@@ -95,23 +93,6 @@ public sealed class VultrInstanceTests
     }
 
     /// <summary>
-    /// The suspended tag marks the instance as suspended, and no other tag does.
-    /// </summary>
-    [Fact]
-    public void IsSuspended_FollowsTheTag()
-    {
-        var tagged = Instance(
-            VultrInstanceStatus.Active,
-            VultrPowerStatus.Stopped,
-            VultrServerStatus.Ok,
-            "hostpanel-suspended");
-        var other = Instance(VultrInstanceStatus.Active, VultrPowerStatus.Stopped, VultrServerStatus.Ok, "web");
-
-        Assert.True(tagged.IsSuspended);
-        Assert.False(other.IsSuspended);
-    }
-
-    /// <summary>
     /// The power state shown is running or stopped for a settled instance.
     /// </summary>
     [Fact]
@@ -120,8 +101,8 @@ public sealed class VultrInstanceTests
         var running = Instance(VultrInstanceStatus.Active, VultrPowerStatus.Running, VultrServerStatus.Ok);
         var stopped = Instance(VultrInstanceStatus.Active, VultrPowerStatus.Stopped, VultrServerStatus.Ok);
 
-        Assert.Equal(VirtualServerPowerState.Running, running.PowerState);
-        Assert.Equal(VirtualServerPowerState.Stopped, stopped.PowerState);
+        Assert.Equal(VirtualServerPowerState.Running, running.PowerStateWhen(false));
+        Assert.Equal(VirtualServerPowerState.Stopped, stopped.PowerStateWhen(false));
     }
 
     /// <summary>
@@ -138,24 +119,20 @@ public sealed class VultrInstanceTests
     {
         var instance = Instance(status, VultrPowerStatus.Running, server);
 
-        Assert.Equal(VirtualServerPowerState.Provisioning, instance.PowerState);
+        Assert.Equal(VirtualServerPowerState.Provisioning, instance.PowerStateWhen(false));
     }
 
     /// <summary>
-    /// The suspended tag, and a suspension by the platform, win over the power state.
+    /// The suspended mark, and a suspension by the platform, win over the power state.
     /// </summary>
     [Fact]
     public void PowerState_Suspended_WinsOverEverythingElse()
     {
-        var tagged = Instance(
-            VultrInstanceStatus.Active,
-            VultrPowerStatus.Running,
-            VultrServerStatus.Ok,
-            "hostpanel-suspended");
+        var marked = Instance(VultrInstanceStatus.Active, VultrPowerStatus.Running, VultrServerStatus.Ok);
         var held = Instance(VultrInstanceStatus.Suspended, VultrPowerStatus.Running, VultrServerStatus.Ok);
 
-        Assert.Equal(VirtualServerPowerState.Suspended, tagged.PowerState);
-        Assert.Equal(VirtualServerPowerState.Suspended, held.PowerState);
+        Assert.Equal(VirtualServerPowerState.Suspended, marked.PowerStateWhen(true));
+        Assert.Equal(VirtualServerPowerState.Suspended, held.PowerStateWhen(false));
     }
 
     /// <summary>
@@ -166,6 +143,6 @@ public sealed class VultrInstanceTests
     {
         var instance = Instance(VultrInstanceStatus.Active, VultrPowerStatus.Unknown, VultrServerStatus.Ok);
 
-        Assert.Null(instance.PowerState);
+        Assert.Null(instance.PowerStateWhen(false));
     }
 }
