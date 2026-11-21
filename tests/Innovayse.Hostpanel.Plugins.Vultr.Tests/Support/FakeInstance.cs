@@ -83,6 +83,11 @@ internal sealed class FakeInstance
     public string? Backups { get; set; }
 
     /// <summary>
+    /// Gets or sets the <c>enable_ipv6</c> value the instance was created with, or <see langword="null"/>.
+    /// </summary>
+    public bool? EnableIpv6 { get; set; }
+
+    /// <summary>
     /// Gets or sets the host name the instance was created with, or <see langword="null"/>.
     /// </summary>
     public string? Hostname { get; set; }

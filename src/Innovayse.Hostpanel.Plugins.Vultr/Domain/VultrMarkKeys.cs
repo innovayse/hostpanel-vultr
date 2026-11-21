@@ -30,6 +30,16 @@ public static class VultrMarkKeys
     private const string ReinstallingWord = "reinstalling";
 
     /// <summary>
+    /// The word of the restoring mark in a key.
+    /// </summary>
+    private const string RestoringWord = "restoring";
+
+    /// <summary>
+    /// The word of the changing plan mark in a key.
+    /// </summary>
+    private const string ChangingPlanWord = "changing-plan";
+
+    /// <summary>
     /// Builds the key that holds one mark of one instance. The id of an instance is a UUID, so it alone tells instances
     /// apart, whichever account they belong to.
     /// </summary>
@@ -43,6 +53,8 @@ public static class VultrMarkKeys
         {
             VultrMark.Suspended => SuspendedWord,
             VultrMark.Reinstalling => ReinstallingWord,
+            VultrMark.Restoring => RestoringWord,
+            VultrMark.ChangingPlan => ChangingPlanWord,
             _ => throw new InvalidOperationException("The mark is a value this code does not handle."),
         };
         return Prefix + VultrReferences.Format(id) + ":" + word;

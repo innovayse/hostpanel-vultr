@@ -36,6 +36,22 @@ public sealed class VultrContractTests
     }
 
     /// <summary>
+    /// A create whose generated password was lost is answered AlreadyApplied with PasswordUnknown and no password.
+    /// </summary>
+    [Fact]
+    public async Task Create_ForAnInstanceWhosePasswordWasLost_ReportsPasswordUnknown()
+    {
+        Harness.Cloud.AddInstance("web-0142", serviceId: 42);
+
+        var instance = await VirtualServerContract.AssertLostPasswordIsReportedAsync(
+            Harness.Provider,
+            ProviderHarness.Create(),
+            CancellationToken.None);
+
+        Assert.Null(instance.GeneratedPassword);
+    }
+
+    /// <summary>
     /// A repeated start starts once.
     /// </summary>
     [Fact]

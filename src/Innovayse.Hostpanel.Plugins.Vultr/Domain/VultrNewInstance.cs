@@ -13,10 +13,12 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Domain;
 /// <param name="SshPublicKey">
 /// An OpenSSH public key to authorize for the root user, or <see langword="null"/> for none.
 /// </param>
+/// <param name="Options">The per product choices: the paid backups and the IPv6 address.</param>
 public sealed record VultrNewInstance(
     string Label,
     string Region,
     string PlanId,
     int OsId,
     int ServiceId,
-    string? SshPublicKey);
+    string? SshPublicKey,
+    VultrCreateOptions Options);

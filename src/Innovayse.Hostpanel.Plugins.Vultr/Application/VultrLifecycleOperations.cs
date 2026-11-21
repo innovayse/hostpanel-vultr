@@ -53,8 +53,8 @@ internal sealed class VultrLifecycleOperations
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
     /// The instance, or a refusal. The root password the platform generated is returned only by the call that created
-    /// the instance. An earlier attempt is answered <c>AlreadyApplied</c> with no password, which here means that the
-    /// plugin has none to hand back, not that the requested password was applied: Vultr never applies it.
+    /// the instance. An earlier attempt is answered <c>AlreadyApplied</c> with no password and
+    /// <c>PasswordUnknown</c>, because the plugin has none to hand back and Vultr never applies the requested one.
     /// </returns>
     /// <exception cref="VultrApiException">
     /// The platform answered something that leaves the outcome unknown, the new instance did not come up in time, or
@@ -87,6 +87,11 @@ internal sealed class VultrLifecycleOperations
         }
 
         if (region is null || !VultrRegions.IsValid(region))
+        {
+            return Refused(PanelRefusalReason.Other);
+        }
+
+        if (VultrProductOptions.Read(context.ProductOptions) is not { } options)
         {
             return Refused(PanelRefusalReason.Other);
         }
@@ -125,7 +130,8 @@ internal sealed class VultrLifecycleOperations
                 context.Plan.Name,
                 osId,
                 context.Service.ServiceId,
-                context.SshPublicKey),
+                context.SshPublicKey,
+                options),
             ct);
         if (created.Failure is { } failure)
         {
@@ -150,12 +156,11 @@ internal sealed class VultrLifecycleOperations
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
     /// <c>Succeeded</c> when the instance was deleted now, <c>AlreadyApplied</c> when the platform holds no such
-    /// instance (or the host never got a reference), <c>Refused</c> when the platform refused and the instance is still
-    /// there.
+    /// instance (or the host never got a reference), <c>Pending</c> when the platform accepted the delete and still
+    /// holds the instance after the wait (the host repeats the call), <c>Refused</c> when the platform refused and the
+    /// instance is still there.
     /// </returns>
-    /// <exception cref="VultrApiException">
-    /// The platform answered something that leaves the outcome unknown, or still holds the instance after the wait.
-    /// </exception>
+    /// <exception cref="VultrApiException">The platform answered something that leaves the outcome unknown.</exception>
     public async Task<PanelActionResult> TerminateAsync(IVultrApi api, PanelService service, CancellationToken ct)
     {
         if (!VultrReferences.TryParse(service.ProvisioningRef, out var id))
@@ -168,7 +173,7 @@ internal sealed class VultrLifecycleOperations
         {
             if (failure != VultrFailure.NotFound)
             {
-                return PanelActionResult.Refused(VultrErrors.ToRefusal(failure));
+                return VultrInstanceAccess.ActionFor(failure);
             }
 
             await _marks.ClearAsync(id, ct);
@@ -273,7 +278,8 @@ internal sealed class VultrLifecycleOperations
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
     /// <c>AlreadyApplied</c> for an instance already on the plan, <c>PackageUnknown</c> for a plan that cannot be
-    /// ordered in the region of the instance, otherwise the outcome of the move.
+    /// ordered in the region of the instance, <c>Pending</c> when the platform accepted the move and had not settled
+    /// the instance on the plan when the wait ended, otherwise the outcome of the move.
     /// </returns>
     /// <exception cref="VultrApiException">
     /// The platform answered something that leaves the outcome unknown, or the instance is changing state.
@@ -297,8 +303,18 @@ internal sealed class VultrLifecycleOperations
 
         if (instance.PlanId == context.Package.Name)
         {
-            VultrInstanceAccess.RequireSettled(instance);
+            if (!instance.IsSettled)
+            {
+                return PanelActionResult.Pending();
+            }
+
+            await _marks.SetAsync(instance.Id, VultrMark.ChangingPlan, false, ct);
             return PanelActionResult.AlreadyDone();
+        }
+
+        if (!instance.IsSettled && await _marks.IsSetAsync(instance.Id, VultrMark.ChangingPlan, ct))
+        {
+            return PanelActionResult.Pending();
         }
 
         var plan = await api.FindPlanAsync(instance.Region, context.Package.Name, ct);
@@ -315,7 +331,16 @@ internal sealed class VultrLifecycleOperations
         }
 
         VultrInstanceAccess.RequireSettled(instance);
+
+        // The mark is written before the call and kept while the platform has not shown the move, so a repeat that
+        // finds the instance still changing answers Pending and does not send the move again.
+        await _marks.SetAsync(instance.Id, VultrMark.ChangingPlan, true, ct);
         var moved = await api.ChangePlanAsync(instance.Id, context.Package.Name, ct);
+        if (moved.Failure != VultrFailure.Unfinished)
+        {
+            await _marks.SetAsync(instance.Id, VultrMark.ChangingPlan, false, ct);
+        }
+
         if (moved.Failure is null)
         {
             _logger.LogInformation(
@@ -365,8 +390,8 @@ internal sealed class VultrLifecycleOperations
     /// <returns>
     /// <c>AlreadyApplied</c> with the reference of the instance that carries the tag of the same service, otherwise
     /// <c>NameInvalid</c>. The root password was returned once, by the call that created the instance, and is never
-    /// available again, so the answer holds none. The SDK has no value for "password unknown", and its contract wants a
-    /// repeated create to answer <c>AlreadyApplied</c>, so the missing password is the one the README names.
+    /// available again, so the answer holds none and says so with <c>PasswordUnknown</c>, which makes the host offer a
+    /// root password reset.
     /// </returns>
     /// <exception cref="VultrApiException">
     /// The earlier instance is still being created or changed, so its address and state are not final and the host has
@@ -384,6 +409,9 @@ internal sealed class VultrLifecycleOperations
 
         VultrInstanceAccess.RequireSettled(earlier);
         return ValueResult<VirtualServerInstance, PanelRefusalReason>.AlreadyDone(
-            new VirtualServerInstance(earlier.Reference, earlier.Ipv4Address, earlier.Ipv6Address, null));
+            new VirtualServerInstance(earlier.Reference, earlier.Ipv4Address, earlier.Ipv6Address, null)
+            {
+                PasswordUnknown = true,
+            });
     }
 }

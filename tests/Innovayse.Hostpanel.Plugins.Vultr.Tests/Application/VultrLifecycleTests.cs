@@ -175,23 +175,24 @@ public sealed class VultrLifecycleTests
 
     /// <summary>
     /// A delete the platform accepts but does not carry out within ninety seconds on the clock, which is thirty pauses
-    /// of three seconds, is thrown, never counted as done.
+    /// of three seconds, is answered Pending, never counted as done: the instance is still there and its marks stay.
     /// </summary>
     [Fact]
-    public async Task Terminate_InstanceStaysAfterTheDelete_ThrowsAfterTheBoundedWait()
+    public async Task Terminate_InstanceStaysAfterTheDelete_IsPendingAfterTheBoundedWait()
     {
-        var instance = Harness.Cloud.AddInstance("web-0142");
+        var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
+        await Harness.MarkAsync(instance, VultrMark.Suspended);
         Harness.Cloud.ActionPolls = 1000;
 
-        var thrown = await Assert.ThrowsAsync<VultrApiException>(
-            () => Harness.Provider.TerminateServerAsync(
-                Terminate(ProviderHarness.Reference(instance)),
-                CancellationToken.None));
+        var result = await Harness.Provider.TerminateServerAsync(
+            Terminate(ProviderHarness.Reference(instance)),
+            CancellationToken.None);
 
-        Assert.Equal(VultrApiFailureKind.Unsettled, thrown.Kind);
+        Assert.Equal(PanelOperationOutcome.Pending, result.Outcome);
         Assert.Equal(30, Harness.Clock.Pauses);
         Assert.Equal(TimeSpan.FromSeconds(90), Harness.Clock.Elapsed);
         Assert.Single(Harness.Cloud.Instances);
+        Assert.True(await Harness.IsMarkedAsync(instance, VultrMark.Suspended));
     }
 
     /// <summary>
@@ -416,16 +417,99 @@ public sealed class VultrLifecycleTests
     }
 
     /// <summary>
-    /// An instance that is still resizing towards the plan is not reported as moved before it has settled.
+    /// An instance that is still resizing towards the plan is not reported as moved before it has settled: the
+    /// answer is Pending and nothing is sent.
     /// </summary>
     [Fact]
-    public async Task ChangePlan_SamePlanWhileResizing_Throws()
+    public async Task ChangePlan_SamePlanWhileResizing_IsPending()
     {
         var instance = Harness.Cloud.AddInstance("web-0142");
         instance.Status = "resizing";
 
-        await Assert.ThrowsAsync<VultrApiException>(
-            () => Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-1c-1gb"), CancellationToken.None));
+        var result = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-1c-1gb"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Pending, result.Outcome);
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
+    }
+
+    /// <summary>
+    /// A move the platform accepted but has not settled when the wait of ninety seconds ends is Pending, not thrown:
+    /// the host repeats the call, which sends nothing again.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_NeverSettlesWithinTheWait_IsPending()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.ActionPolls = 1000;
+
+        var result = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-4c-8gb"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Pending, result.Outcome);
+        Assert.Equal(TimeSpan.FromSeconds(90), Harness.Clock.Elapsed);
+        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
+        Assert.True(await Harness.IsMarkedAsync(instance, VultrMark.ChangingPlan));
+    }
+
+    /// <summary>
+    /// The repeat of a move that is Pending sends no second move while the platform still shows the old plan, and
+    /// answers AlreadyApplied, clearing the mark, once the plan is shown.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_RepeatWhileNotYetShown_SendsNothingAndThenIsAlreadyApplied()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.ActionPolls = 1000;
+        var first = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-4c-8gb"), CancellationToken.None);
+
+        var again = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-4c-8gb"), CancellationToken.None);
+        instance.Pending = 0;
+        var done = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-4c-8gb"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Pending, first.Outcome);
+        Assert.Equal(PanelOperationOutcome.Pending, again.Outcome);
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, done.Outcome);
+        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Patch, $"instances/{instance.Id}"));
+        Assert.False(await Harness.IsMarkedAsync(instance, VultrMark.ChangingPlan));
+    }
+
+    /// <summary>
+    /// A move the platform refuses leaves no mark.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_RefusedByThePlatform_LeavesNoMark()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.Override = request => request.Method == HttpMethod.Patch
+            ? FakeVultr.Error(HttpStatusCode.Forbidden)
+            : null;
+
+        var result = await Harness.Provider.ChangePlanAsync(ChangePlan(instance, "vc2-4c-8gb"), CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
+        Assert.False(await Harness.IsMarkedAsync(instance, VultrMark.ChangingPlan));
+    }
+
+    /// <summary>
+    /// The repeat of a terminate that was Pending sends the delete again and ends Succeeded once the platform has
+    /// removed the instance.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_RepeatAfterPending_EndsSucceeded()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.ActionPolls = 1000;
+        var first = await Harness.Provider.TerminateServerAsync(
+            Terminate(ProviderHarness.Reference(instance)),
+            CancellationToken.None);
+        Harness.Cloud.ActionPolls = 1;
+
+        var repeat = await Harness.Provider.TerminateServerAsync(
+            Terminate(ProviderHarness.Reference(instance)),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Pending, first.Outcome);
+        Assert.Equal(PanelOperationOutcome.Succeeded, repeat.Outcome);
+        Assert.Empty(Harness.Cloud.Instances);
     }
 
     /// <summary>

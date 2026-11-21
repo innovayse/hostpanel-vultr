@@ -6,9 +6,10 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Application.Interfaces;
 /// <summary>
 /// The calls the plugin makes to one Vultr account. Every method returns the value, or a clear, final refusal as a
 /// <see cref="VultrResult"/>; an answer that leaves the outcome unknown (a rate limit, a server error, any other client
-/// error, an answer that is too large or too slow, a state change that does not happen in time) is thrown as a
+/// error, an answer that is too large or too slow, a create or a reinstall that does not show in time) is thrown as a
 /// <see cref="Domain.Exceptions.VultrApiException"/>, as is an unreachable platform. A method that starts a change
-/// returns only after the change has happened.
+/// returns only after the change has happened, or, for a power change, a plan change or a delete, after the bounded
+/// wait with <see cref="Domain.Enums.VultrFailure.Unfinished"/> when the platform has not shown it yet.
 /// </summary>
 public interface IVultrApi
 {
@@ -142,4 +143,39 @@ public interface IVultrApi
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The root password the platform generated when its answer carries one, or the refusal.</returns>
     Task<VultrResult<VultrRootPassword>> ChangeSystemAsync(Guid id, int osId, CancellationToken ct);
+
+    /// <summary>
+    /// Lists every snapshot of the account, whichever instance it was taken of.
+    /// </summary>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The snapshots, finished or not; empty when the account holds none.</returns>
+    Task<VultrResult<IReadOnlyList<VultrSnapshot>>> ListSnapshotsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Asks the platform to take a snapshot of an instance. The platform takes it in the background, so the call
+    /// returns as soon as the platform has accepted it.
+    /// </summary>
+    /// <param name="id">The platform's id of the instance.</param>
+    /// <param name="description">The description to take the snapshot with.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Success, or the refusal.</returns>
+    Task<VultrResult> CreateSnapshotAsync(Guid id, string description, CancellationToken ct);
+
+    /// <summary>
+    /// Deletes a snapshot.
+    /// </summary>
+    /// <param name="snapshotId">The platform's id of the snapshot, as the listing returned it.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Success, or the refusal; <c>NotFound</c> when the account holds no such snapshot.</returns>
+    Task<VultrResult> DeleteSnapshotAsync(string snapshotId, CancellationToken ct);
+
+    /// <summary>
+    /// Asks the platform to restore an instance from a snapshot, replacing its disk. The platform does the work in the
+    /// background, so the call returns as soon as the platform has accepted it.
+    /// </summary>
+    /// <param name="id">The platform's id of the instance.</param>
+    /// <param name="snapshotId">The platform's id of the snapshot, as the listing returned it.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Success, or the refusal; <c>NotFound</c> when the account holds no such instance.</returns>
+    Task<VultrResult> RestoreSnapshotAsync(Guid id, string snapshotId, CancellationToken ct);
 }

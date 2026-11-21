@@ -97,19 +97,18 @@ public sealed class VultrPowerTests
     }
 
     /// <summary>
-    /// A start that the platform does not show within the bounded wait is thrown after ninety seconds on the clock,
-    /// which is thirty pauses of three seconds.
+    /// A start that the platform does not show within the bounded wait is answered Pending after ninety seconds on the
+    /// clock, which is thirty pauses of three seconds, so the host repeats the call.
     /// </summary>
     [Fact]
-    public async Task Start_NeverShownRunning_ThrowsAfterTheBoundedWait()
+    public async Task Start_NeverShownRunning_IsPendingAfterTheBoundedWait()
     {
         var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
         Harness.Cloud.ActionPolls = 1000;
 
-        var thrown = await Assert.ThrowsAsync<VultrApiException>(
-            () => Harness.Provider.StartServerAsync(ProviderHarness.On(instance), CancellationToken.None));
+        var result = await Harness.Provider.StartServerAsync(ProviderHarness.On(instance), CancellationToken.None);
 
-        Assert.Equal(VultrApiFailureKind.Unsettled, thrown.Kind);
+        Assert.Equal(PanelOperationOutcome.Pending, result.Outcome);
         Assert.Equal(30, Harness.Clock.Pauses);
         Assert.Equal(TimeSpan.FromSeconds(90), Harness.Clock.Elapsed);
     }
@@ -315,5 +314,60 @@ public sealed class VultrPowerTests
 
         var line = Assert.Single(Harness.Log.Entries, entry => entry.Level == LogLevel.Information);
         Assert.Equal("Vultr instance of service 42 halted.", line.Text);
+    }
+
+    /// <summary>
+    /// A halt that the platform does not show within the bounded wait is answered Pending after ninety seconds.
+    /// </summary>
+    [Fact]
+    public async Task Stop_NeverShownStopped_IsPendingAfterTheBoundedWait()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.ActionPolls = 1000;
+
+        var result = await Harness.Provider.StopServerAsync(ProviderHarness.On(instance), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Pending, result.Outcome);
+        Assert.Equal(30, Harness.Clock.Pauses);
+        Assert.Equal(TimeSpan.FromSeconds(90), Harness.Clock.Elapsed);
+    }
+
+    /// <summary>
+    /// The repeat of a start that was Pending finds the instance running and answers AlreadyApplied without a second
+    /// call.
+    /// </summary>
+    [Fact]
+    public async Task Start_RepeatAfterPending_IsAlreadyApplied()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142", "stopped");
+        Harness.Cloud.ActionPolls = 1000;
+        var first = await Harness.Provider.StartServerAsync(ProviderHarness.On(instance), CancellationToken.None);
+        instance.Pending = 0;
+
+        var repeat = await Harness.Provider.StartServerAsync(ProviderHarness.On(instance), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Pending, first.Outcome);
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, repeat.Outcome);
+        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/start"));
+    }
+
+    /// <summary>
+    /// A suspension whose halt the platform does not show in time is answered Pending with the mark in place, and the
+    /// repeat that finds the instance halted is AlreadyApplied.
+    /// </summary>
+    [Fact]
+    public async Task Suspend_HaltNeverShown_IsPendingAndTheRepeatIsAlreadyApplied()
+    {
+        var instance = Harness.Cloud.AddInstance("web-0142");
+        Harness.Cloud.ActionPolls = 1000;
+
+        var first = await Harness.Provider.SuspendServerAsync(Suspend(instance), CancellationToken.None);
+        instance.Pending = 0;
+        var repeat = await Harness.Provider.SuspendServerAsync(Suspend(instance), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Pending, first.Outcome);
+        Assert.True(await Harness.IsMarkedAsync(instance, VultrMark.Suspended));
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, repeat.Outcome);
+        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, $"instances/{instance.Id}/halt"));
     }
 }

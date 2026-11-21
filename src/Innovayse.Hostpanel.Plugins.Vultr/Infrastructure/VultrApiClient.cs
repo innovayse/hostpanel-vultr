@@ -19,16 +19,6 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure;
 internal sealed class VultrApiClient : IVultrApi
 {
     /// <summary>
-    /// The word that keeps the paid automatic backups of a new instance off.
-    /// </summary>
-    private const string BackupsDisabled = "disabled";
-
-    /// <summary>
-    /// Whether a new instance gets an IPv6 address; the plugin reports it, so it is always asked for.
-    /// </summary>
-    private const bool Ipv6Enabled = true;
-
-    /// <summary>
     /// Sends the calls.
     /// </summary>
     private readonly VultrSender _sender;
@@ -167,8 +157,8 @@ internal sealed class VultrApiClient : IVultrApi
             instance.Label,
             instance.OsId,
             [VultrTags.ForService(instance.ServiceId)],
-            BackupsDisabled,
-            Ipv6Enabled,
+            instance.Options.Backups ? VultrProductOptions.BackupsEnabled : VultrProductOptions.BackupsDisabled,
+            instance.Options.Ipv6,
             userData);
         var call = VultrCall.Post(VultrOperations.CreateInstance, VultrPaths.Instances, body);
         var reply = await _sender.SendAsync<VultrInstanceEnvelopeWire>(call, ct);
@@ -178,12 +168,16 @@ internal sealed class VultrApiClient : IVultrApi
         }
 
         var created = VultrWireMapper.ToInstance(reply.Value.Instance);
-        var ready = await _waiter.WaitForAsync(
+
+        // A create cannot answer that it is unfinished: the root password is only in this answer, so a run out wait is
+        // thrown and the retry finds the instance without it.
+        var wait = await _waiter.WaitForAsync(
             created.Id,
             VultrOperations.CreateInstance,
             current => current.IsReady,
             VultrPolling.CreateWait,
             ct);
+        var ready = wait.Require(VultrOperations.CreateInstance);
         return VultrResult<VultrCreatedInstance>.Accept(
             new VultrCreatedInstance(ready, VultrWireMapper.ToPassword(reply.Value.Instance)));
     }
@@ -219,8 +213,8 @@ internal sealed class VultrApiClient : IVultrApi
             return sent;
         }
 
-        await _waiter.WaitUntilGoneAsync(id, VultrOperations.DeleteInstance, VultrPolling.ChangeWait, ct);
-        return sent;
+        var gone = await _waiter.WaitUntilGoneAsync(id, VultrOperations.DeleteInstance, VultrPolling.ChangeWait, ct);
+        return gone ? sent : VultrResult.Fail(VultrFailure.Unfinished);
     }
 
     /// <inheritdoc/>
@@ -249,6 +243,41 @@ internal sealed class VultrApiClient : IVultrApi
             instance => instance.OsId == osId || !instance.IsReady,
             instance => instance.OsId == osId && instance.IsReady,
             ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<VultrResult<IReadOnlyList<VultrSnapshot>>> ListSnapshotsAsync(CancellationToken ct)
+    {
+        return await ReadAllAsync<VultrSnapshotsWire, VultrSnapshot>(
+            VultrOperations.ListSnapshots,
+            VultrPaths.Snapshots,
+            [],
+            VultrWireMapper.ToSnapshotPage,
+            ct);
+    }
+
+    /// <inheritdoc/>
+    public Task<VultrResult> CreateSnapshotAsync(Guid id, string description, CancellationToken ct)
+    {
+        var body = new VultrCreateSnapshotWire(VultrReferences.Format(id), description);
+        return _sender.SendAsync(VultrCall.Post(VultrOperations.CreateSnapshot, VultrPaths.Snapshots, body), ct);
+    }
+
+    /// <inheritdoc/>
+    public Task<VultrResult> DeleteSnapshotAsync(string snapshotId, CancellationToken ct)
+    {
+        var call = VultrCall.Delete(VultrOperations.DeleteSnapshot, VultrPaths.Snapshot(snapshotId));
+        return _sender.SendAsync(call, ct);
+    }
+
+    /// <inheritdoc/>
+    public Task<VultrResult> RestoreSnapshotAsync(Guid id, string snapshotId, CancellationToken ct)
+    {
+        var call = VultrCall.Post(
+            VultrOperations.RestoreSnapshot,
+            VultrPaths.InstanceAction(id, VultrPaths.Restore),
+            new VultrRestoreWire(snapshotId));
+        return _sender.SendAsync(call, ct);
     }
 
     /// <summary>
@@ -359,7 +388,10 @@ internal sealed class VultrApiClient : IVultrApi
     /// <param name="id">The platform's id of the instance.</param>
     /// <param name="reached">Tells whether the instance shows the change.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>Success, or the refusal.</returns>
+    /// <returns>
+    /// Success, the refusal, or <see cref="VultrFailure.Unfinished"/> when the wait ended before the instance showed
+    /// the change.
+    /// </returns>
     private async Task<VultrResult> RunAsync(
         VultrCall call,
         Guid id,
@@ -372,8 +404,8 @@ internal sealed class VultrApiClient : IVultrApi
             return sent;
         }
 
-        await _waiter.WaitForAsync(id, call.Operation, reached, VultrPolling.ChangeWait, ct);
-        return sent;
+        var wait = await _waiter.WaitForAsync(id, call.Operation, reached, VultrPolling.ChangeWait, ct);
+        return wait.IsReached ? sent : VultrResult.Fail(VultrFailure.Unfinished);
     }
 
     /// <summary>
@@ -401,7 +433,9 @@ internal sealed class VultrApiClient : IVultrApi
             return VultrResult<VultrRootPassword>.Fail(failure);
         }
 
-        await _waiter.WaitForAsync(id, call.Operation, began, reached, VultrPolling.ChangeWait, ct);
+        // Like a create, this answer carries the only copy of a root password, so a run out wait is thrown.
+        var wait = await _waiter.WaitForAsync(id, call.Operation, began, reached, VultrPolling.ChangeWait, ct);
+        wait.Require(call.Operation);
         return VultrResult<VultrRootPassword>.Accept(VultrWireMapper.ToPassword(reply.Value.Instance));
     }
 }
