@@ -8,8 +8,9 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure;
 /// <summary>
 /// Waits for an instance to reach a state. It reads the instance, then every <see cref="VultrPolling.IntervalSeconds"/>
 /// seconds again, until the state is reached or the given time has passed on the clock. An instance that has not
-/// reached the state by then, or that cannot be read, is thrown, because what the change left behind is not known and
-/// the host retries the operation, which is safe because every operation is idempotent.
+/// reached the state by then is reported to the caller as such, because the platform accepted the call and is still at
+/// work; an instance that cannot be read is thrown, because what the change left behind is not known and the host
+/// retries the operation, which is safe because every operation is idempotent.
 /// </summary>
 internal sealed class VultrWaiter
 {
@@ -42,11 +43,9 @@ internal sealed class VultrWaiter
     /// <param name="reached">Tells whether an instance is in the wanted state.</param>
     /// <param name="patience">The longest the wait lasts on the clock.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>The instance as it was when it reached the state.</returns>
-    /// <exception cref="VultrApiException">
-    /// The instance could not be read, or did not reach the state in time.
-    /// </exception>
-    public Task<VultrInstance> WaitForAsync(
+    /// <returns>The instance as it was when it reached the state, or the wait that ran out.</returns>
+    /// <exception cref="VultrApiException">The instance could not be read.</exception>
+    public Task<VultrWait> WaitForAsync(
         Guid id,
         string operation,
         Func<VultrInstance, bool> reached,
@@ -68,11 +67,11 @@ internal sealed class VultrWaiter
     /// <param name="reached">Tells whether an instance is in the wanted state.</param>
     /// <param name="patience">The longest the wait lasts on the clock.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>The instance as it was when it reached the state after the change began.</returns>
-    /// <exception cref="VultrApiException">
-    /// The instance could not be read, never showed the change, or did not reach the state in time.
-    /// </exception>
-    public async Task<VultrInstance> WaitForAsync(
+    /// <returns>
+    /// The instance as it was when it reached the state after the change began, or the wait that ran out.
+    /// </returns>
+    /// <exception cref="VultrApiException">The instance could not be read.</exception>
+    public async Task<VultrWait> WaitForAsync(
         Guid id,
         string operation,
         Func<VultrInstance, bool> began,
@@ -96,17 +95,12 @@ internal sealed class VultrWaiter
             changing = changing || began(read.Value);
             if (changing && reached(read.Value))
             {
-                return read.Value;
+                return VultrWait.Reached(read.Value);
             }
 
             if (_time.GetElapsedTime(start) >= patience)
             {
-                throw new VultrApiException(
-                    VultrApiFailureKind.Unsettled,
-                    operation,
-                    changing
-                        ? "the instance did not reach the wanted state in time"
-                        : "the instance did not show the change in time");
+                return VultrWait.RanOut(changing);
             }
 
             await Task.Delay(VultrPolling.Interval, _time, ct);
@@ -120,11 +114,12 @@ internal sealed class VultrWaiter
     /// <param name="operation">The label of the call that started the deletion, for the exception.</param>
     /// <param name="patience">The longest the wait lasts on the clock.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>A task that completes when the instance is gone.</returns>
-    /// <exception cref="VultrApiException">
-    /// The instance could not be read, or still exists after the time has passed.
-    /// </exception>
-    public async Task WaitUntilGoneAsync(Guid id, string operation, TimeSpan patience, CancellationToken ct)
+    /// <returns>
+    /// <see langword="true"/> when the instance is gone, <see langword="false"/> when it still exists after the time
+    /// has passed.
+    /// </returns>
+    /// <exception cref="VultrApiException">The instance could not be read.</exception>
+    public async Task<bool> WaitUntilGoneAsync(Guid id, string operation, TimeSpan patience, CancellationToken ct)
     {
         var start = _time.GetTimestamp();
         while (true)
@@ -132,7 +127,7 @@ internal sealed class VultrWaiter
             var read = await _read(id, ct);
             if (read.Failure == VultrFailure.NotFound)
             {
-                return;
+                return true;
             }
 
             if (read.Failure is not null)
@@ -145,7 +140,7 @@ internal sealed class VultrWaiter
 
             if (_time.GetElapsedTime(start) >= patience)
             {
-                throw new VultrApiException(VultrApiFailureKind.Unsettled, operation, "the instance still exists");
+                return false;
             }
 
             await Task.Delay(VultrPolling.Interval, _time, ct);

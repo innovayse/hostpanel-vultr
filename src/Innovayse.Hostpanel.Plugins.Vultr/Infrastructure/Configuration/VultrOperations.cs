@@ -75,4 +75,24 @@ public static class VultrOperations
     /// Installs another system on an instance.
     /// </summary>
     public const string ChangeSystem = "change system";
+
+    /// <summary>
+    /// Reads the snapshots of the account.
+    /// </summary>
+    public const string ListSnapshots = "list snapshots";
+
+    /// <summary>
+    /// Takes a snapshot of an instance.
+    /// </summary>
+    public const string CreateSnapshot = "create snapshot";
+
+    /// <summary>
+    /// Deletes a snapshot.
+    /// </summary>
+    public const string DeleteSnapshot = "delete snapshot";
+
+    /// <summary>
+    /// Restores an instance from a snapshot.
+    /// </summary>
+    public const string RestoreSnapshot = "restore snapshot";
 }

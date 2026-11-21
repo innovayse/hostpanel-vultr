@@ -16,4 +16,16 @@ public enum VultrMark
     /// rebuild must not erase it a second time.
     /// </summary>
     Reinstalling = 2,
+
+    /// <summary>
+    /// A restore from a snapshot was sent and the instance has not been seen settled since. The restore replaces the
+    /// disk, so a repeat of the call must not send it again.
+    /// </summary>
+    Restoring = 3,
+
+    /// <summary>
+    /// A plan change was sent and the instance has not been seen on the new plan since, so a repeat of the call does
+    /// not send it again while the platform still shows the old plan.
+    /// </summary>
+    ChangingPlan = 4,
 }

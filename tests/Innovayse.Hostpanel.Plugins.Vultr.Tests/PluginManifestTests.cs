@@ -55,8 +55,8 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The manifest promises the virtual server and the listing capabilities, and lists a well formed server module, as
-    /// the host requires.
+    /// The manifest promises the virtual server, the listing and the snapshot capabilities, and lists a well formed
+    /// server module, as the host requires.
     /// </summary>
     [Fact]
     public void Manifest_DeclaresTheVirtualServerCapabilitiesAndAServerModule()
@@ -64,10 +64,41 @@ public sealed class PluginManifestTests
         var manifest = Load();
 
         Assert.Equal(
-            new[] { PluginCapabilities.VirtualServer, PluginCapabilities.VirtualServerList },
+            new[]
+            {
+                PluginCapabilities.VirtualServer,
+                PluginCapabilities.VirtualServerList,
+                PluginCapabilities.VirtualServerSnapshots,
+            },
             manifest.Capabilities.ToArray());
         Assert.Equal(new[] { "vultr" }, manifest.ServerModules.ToArray());
         Assert.Empty(PluginServerModules.Validate(manifest.ServerModules));
+    }
+
+    /// <summary>
+    /// The capabilities the plugin cannot keep are not declared: the console (the API has no call for it), the backups
+    /// (it has no call that takes or deletes one) and the firewall (a group with no rule is not known to let traffic
+    /// through).
+    /// </summary>
+    [Fact]
+    public void Manifest_DoesNotDeclareTheConsoleTheBackupsOrTheFirewall()
+    {
+        var capabilities = Load().Capabilities.ToArray();
+
+        Assert.DoesNotContain(PluginCapabilities.VirtualServerConsole, capabilities);
+        Assert.DoesNotContain(PluginCapabilities.VirtualServerBackups, capabilities);
+        Assert.DoesNotContain(PluginCapabilities.VirtualServerFirewall, capabilities);
+        Assert.False(typeof(IVirtualServerBackupPlugin).IsAssignableFrom(typeof(VultrProvisioningProvider)));
+        Assert.False(typeof(IVirtualServerFirewallPlugin).IsAssignableFrom(typeof(VultrProvisioningProvider)));
+    }
+
+    /// <summary>
+    /// The plugin needs a host that knows the 3.11.0 contract, which is what the manifest asks for.
+    /// </summary>
+    [Fact]
+    public void Manifest_AsksForAHostThatKnowsSdk311()
+    {
+        Assert.Equal("0.8.0", Load().MinHostVersion);
     }
 
     /// <summary>
@@ -82,6 +113,7 @@ public sealed class PluginManifestTests
         Assert.Equal(typeof(VultrProvisioningProvider), type);
         Assert.True(typeof(IVirtualServerPlugin).IsAssignableFrom(type));
         Assert.True(typeof(IVirtualServerListPlugin).IsAssignableFrom(type));
+        Assert.True(typeof(IVirtualServerSnapshotPlugin).IsAssignableFrom(type));
         Assert.True(typeof(IProvisioningPlugin).IsAssignableFrom(type));
         Assert.False(typeof(IProvisioningPanelPlugin).IsAssignableFrom(type));
     }

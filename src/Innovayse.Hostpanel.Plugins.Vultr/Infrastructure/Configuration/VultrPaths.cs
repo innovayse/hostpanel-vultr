@@ -53,6 +53,28 @@ public static class VultrPaths
     public const string Bandwidth = "bandwidth";
 
     /// <summary>
+    /// The collection of snapshots.
+    /// </summary>
+    public const string Snapshots = "snapshots";
+
+    /// <summary>
+    /// The action that restores an instance from a snapshot.
+    /// </summary>
+    public const string Restore = "restore";
+
+    /// <summary>
+    /// Builds the path of one snapshot.
+    /// </summary>
+    /// <param name="id">
+    /// The platform's id of the snapshot; it is escaped, so it can never carry anything into the path.
+    /// </param>
+    /// <returns>The path.</returns>
+    public static string Snapshot(string id)
+    {
+        return $"{Snapshots}/{Uri.EscapeDataString(id)}";
+    }
+
+    /// <summary>
     /// Builds the path of one instance.
     /// </summary>
     /// <param name="id">The platform's id of the instance.</param>

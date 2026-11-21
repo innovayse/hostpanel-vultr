@@ -73,6 +73,11 @@ internal sealed class FakeVultr : HttpMessageHandler
     public Dictionary<Guid, FakeInstance> Instances { get; } = [];
 
     /// <summary>
+    /// Gets the snapshots of the account, in the order they were taken.
+    /// </summary>
+    public List<FakeSnapshot> Snapshots { get; } = [];
+
+    /// <summary>
     /// Gets every request, in order.
     /// </summary>
     public List<RecordedRequest> Requests { get; } = [];
@@ -420,11 +425,81 @@ internal sealed class FakeVultr : HttpMessageHandler
             ("GET", ["instances", var id, "bandwidth"]) => WithInstance(id, Bandwidth),
             ("PATCH", ["instances", var id]) => WithInstance(id, instance => Patch(instance, request)),
             ("DELETE", ["instances", var id]) => WithInstance(id, Delete),
+            ("POST", ["instances", var id, "restore"]) => WithInstance(id, _ => RestoreFromSnapshot(request)),
             ("POST", ["instances", var id, var action]) => WithInstance(id, instance => RunAction(instance, action)),
+            ("GET", ["snapshots"]) => Page("snapshots", Snapshots.Select(SnapshotJson).ToList(), request.Query),
+            ("POST", ["snapshots"]) => TakeSnapshot(request),
+            ("DELETE", ["snapshots", var id]) => DeleteSnapshot(id),
             ("GET", ["plans"]) => Page("plans", Plans.Select(PlanJson).ToList(), request.Query),
             ("GET", ["os"]) => Page("os", Systems.Select(SystemJson).ToList(), request.Query),
             _ => Error(HttpStatusCode.NotFound),
         };
+    }
+
+    /// <summary>
+    /// Describes a snapshot.
+    /// </summary>
+    /// <param name="snapshot">The snapshot.</param>
+    /// <returns>The description as the API gives it.</returns>
+    private static Dictionary<string, object?> SnapshotJson(FakeSnapshot snapshot)
+    {
+        return new Dictionary<string, object?>
+        {
+            ["id"] = snapshot.Id,
+            ["date_created"] = snapshot.DateCreated,
+            ["description"] = snapshot.Description,
+            ["size"] = snapshot.Size,
+            ["status"] = snapshot.Status,
+        };
+    }
+
+    /// <summary>
+    /// Takes a snapshot of an instance from the body of a create call; it starts pending.
+    /// </summary>
+    /// <param name="request">The request.</param>
+    /// <returns>The answer.</returns>
+    private HttpResponseMessage TakeSnapshot(RecordedRequest request)
+    {
+        using var body = JsonDocument.Parse(request.Body);
+        var instanceId = body.RootElement.GetProperty("instance_id").GetString();
+        if (!Guid.TryParse(instanceId, out var guid) || !Instances.ContainsKey(guid))
+        {
+            return Error(HttpStatusCode.NotFound);
+        }
+
+        var snapshot = new FakeSnapshot
+        {
+            Id = "snap-" + (Snapshots.Count + 1).ToString(CultureInfo.InvariantCulture),
+            Description = body.RootElement.GetProperty("description").GetString() ?? string.Empty,
+        };
+        Snapshots.Add(snapshot);
+        return Json(HttpStatusCode.Created, new Dictionary<string, object?> { ["snapshot"] = SnapshotJson(snapshot) });
+    }
+
+    /// <summary>
+    /// Deletes a snapshot, or answers not found.
+    /// </summary>
+    /// <param name="id">The id of the snapshot.</param>
+    /// <returns>The answer.</returns>
+    private HttpResponseMessage DeleteSnapshot(string id)
+    {
+        return Snapshots.RemoveAll(snapshot => snapshot.Id == id) > 0
+            ? new HttpResponseMessage(HttpStatusCode.NoContent)
+            : Error(HttpStatusCode.NotFound);
+    }
+
+    /// <summary>
+    /// Accepts a restore of an instance from a snapshot the body names, or answers not found.
+    /// </summary>
+    /// <param name="request">The request.</param>
+    /// <returns>The answer.</returns>
+    private HttpResponseMessage RestoreFromSnapshot(RecordedRequest request)
+    {
+        using var body = JsonDocument.Parse(request.Body);
+        var snapshotId = body.RootElement.GetProperty("snapshot_id").GetString();
+        return Snapshots.Any(snapshot => snapshot.Id == snapshotId)
+            ? new HttpResponseMessage(HttpStatusCode.NoContent)
+            : Error(HttpStatusCode.NotFound);
     }
 
     /// <summary>
@@ -503,6 +578,7 @@ internal sealed class FakeVultr : HttpMessageHandler
         instance.OsId = osId;
         instance.Hostname = root.GetProperty("hostname").GetString();
         instance.Backups = root.GetProperty("backups").GetString();
+        instance.EnableIpv6 = root.GetProperty("enable_ipv6").GetBoolean();
         instance.UserData = root.TryGetProperty("user_data", out var userData) ? userData.GetString() : null;
         instance.Tags = root.GetProperty("tags")
             .EnumerateArray()

@@ -26,6 +26,12 @@ public sealed class VultrMarkKeysTests
         Assert.Equal(
             "instance:5b3a7f2e-11c4-4d0e-9a8b-6f1d2c3e4a5b:reinstalling",
             VultrMarkKeys.For(SampleId, VultrMark.Reinstalling));
+        Assert.Equal(
+            "instance:5b3a7f2e-11c4-4d0e-9a8b-6f1d2c3e4a5b:restoring",
+            VultrMarkKeys.For(SampleId, VultrMark.Restoring));
+        Assert.Equal(
+            "instance:5b3a7f2e-11c4-4d0e-9a8b-6f1d2c3e4a5b:changing-plan",
+            VultrMarkKeys.For(SampleId, VultrMark.ChangingPlan));
     }
 
     /// <summary>

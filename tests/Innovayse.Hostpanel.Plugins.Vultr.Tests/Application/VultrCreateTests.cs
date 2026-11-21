@@ -46,6 +46,7 @@ public sealed class VultrCreateTests
         Assert.Equal(instance.MainIp, result.Value.IpAddress);
         Assert.Equal(instance.V6MainIp, result.Value.Ipv6Address);
         Assert.Equal(FakeVultr.GeneratedPassword, result.Value.GeneratedPassword);
+        Assert.False(result.Value.PasswordUnknown);
     }
 
     /// <summary>
@@ -98,6 +99,7 @@ public sealed class VultrCreateTests
         Assert.Equal(PanelOperationOutcome.AlreadyApplied, retry.Outcome);
         Assert.Equal(ProviderHarness.Reference(made), retry.Value!.ProvisioningRef);
         Assert.Null(retry.Value.GeneratedPassword);
+        Assert.True(retry.Value.PasswordUnknown);
         Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, "instances"));
     }
 
@@ -167,6 +169,7 @@ public sealed class VultrCreateTests
         Assert.Equal(PanelOperationOutcome.AlreadyApplied, result.Outcome);
         Assert.Equal(ProviderHarness.Reference(earlier), result.Value!.ProvisioningRef);
         Assert.Null(result.Value.GeneratedPassword);
+        Assert.True(result.Value.PasswordUnknown);
         Assert.Equal(earlier.MainIp, result.Value.IpAddress);
         Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, "instances"));
     }
@@ -343,5 +346,74 @@ public sealed class VultrCreateTests
 
         var line = Assert.Single(Harness.Log.Entries, entry => entry.Level == LogLevel.Information);
         Assert.Equal("Vultr instance created for service 42.", line.Text);
+    }
+
+    /// <summary>
+    /// The product options switch the paid backups on and the IPv6 address off, and are sent as the platform's words.
+    /// </summary>
+    [Fact]
+    public async Task Create_WithProductOptions_SendsBackupsAndIpv6AsChosen()
+    {
+        var options = new Dictionary<string, string> { ["backups"] = "enabled", ["enableIpv6"] = "false" };
+
+        var result = await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(options: options),
+            CancellationToken.None);
+
+        var instance = Assert.Single(Harness.Cloud.Instances.Values);
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal("enabled", instance.Backups);
+        Assert.False(instance.EnableIpv6);
+    }
+
+    /// <summary>
+    /// Without the options a create keeps the paid backups off and asks for an IPv6 address, as before.
+    /// </summary>
+    [Fact]
+    public async Task Create_WithoutProductOptions_KeepsBackupsOffAndAsksForIpv6()
+    {
+        await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        var instance = Assert.Single(Harness.Cloud.Instances.Values);
+        Assert.Equal("disabled", instance.Backups);
+        Assert.True(instance.EnableIpv6);
+    }
+
+    /// <summary>
+    /// A value that is not one of the words is refused with Other before any request is sent.
+    /// </summary>
+    /// <param name="key">The option.</param>
+    /// <param name="value">The value.</param>
+    [Theory]
+    [InlineData("backups", "yes")]
+    [InlineData("backups", "Enabled")]
+    [InlineData("enableIpv6", "1")]
+    [InlineData("enableIpv6", "")]
+    public async Task Create_ProductOptionWithAnUnknownValue_IsRefusedAndSendsNothing(string key, string value)
+    {
+        var options = new Dictionary<string, string> { [key] = value };
+
+        var result = await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(options: options),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        Assert.Empty(Harness.Cloud.Requests);
+    }
+
+    /// <summary>
+    /// An option the plugin does not know is ignored.
+    /// </summary>
+    [Fact]
+    public async Task Create_UnknownProductOption_IsIgnored()
+    {
+        var options = new Dictionary<string, string> { ["colour"] = "blue" };
+
+        var result = await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(options: options),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
     }
 }

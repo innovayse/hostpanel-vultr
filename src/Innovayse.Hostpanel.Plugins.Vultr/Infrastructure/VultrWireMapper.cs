@@ -170,6 +170,44 @@ internal static class VultrWireMapper
     }
 
     /// <summary>
+    /// Maps a page of snapshots, leaving out the ones without an id.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <returns>The page.</returns>
+    public static VultrPage<VultrSnapshot> ToSnapshotPage(VultrSnapshotsWire wire)
+    {
+        var snapshots = (wire.Snapshots ?? []).Select(ToSnapshot).OfType<VultrSnapshot>().ToList();
+        return new VultrPage<VultrSnapshot>(snapshots, NextCursor(wire.Meta), wire.Meta?.Total);
+    }
+
+    /// <summary>
+    /// Maps a snapshot. A date or a size the plugin cannot read is left out, not guessed.
+    /// </summary>
+    /// <param name="wire">The snapshot.</param>
+    /// <returns>The snapshot, or <see langword="null"/> for one without an id.</returns>
+    private static VultrSnapshot? ToSnapshot(VultrSnapshotWire wire)
+    {
+        if (string.IsNullOrEmpty(wire.Id))
+        {
+            return null;
+        }
+
+        var created = DateTimeOffset.TryParse(
+            wire.DateCreated,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal,
+            out var date)
+            ? date
+            : (DateTimeOffset?)null;
+        return new VultrSnapshot(
+            wire.Id,
+            wire.Description ?? string.Empty,
+            created,
+            wire.Size is >= 0 ? wire.Size : null,
+            VultrSnapshotStatuses.Parse(wire.Status));
+    }
+
+    /// <summary>
     /// Reads the cursor of the next page; Vultr answers an empty text on the last page.
     /// </summary>
     /// <param name="meta">The paging information of a page, or <see langword="null"/>.</param>

@@ -195,7 +195,7 @@ public sealed class VultrApiClientTests
     [Fact]
     public async Task CreateInstance_SendsTheWireMembersByTheirNames()
     {
-        var instance = new VultrNewInstance("web-0142", "ewr", "vc2-1c-1gb", 215, 42, null);
+        var instance = new VultrNewInstance("web-0142", "ewr", "vc2-1c-1gb", 215, 42, null, VultrCreateOptions.Default);
 
         var result = await Client().CreateInstanceAsync(instance, CancellationToken.None);
 
@@ -681,10 +681,9 @@ public sealed class VultrApiClientTests
             ? SlowRead(TimeSpan.FromSeconds(25))
             : null;
 
-        var thrown = await Assert.ThrowsAsync<VultrApiException>(
-            () => Client().StartAsync(instance.Id, CancellationToken.None));
+        var result = await Client().StartAsync(instance.Id, CancellationToken.None);
 
-        Assert.Equal(VultrApiFailureKind.Unsettled, thrown.Kind);
+        Assert.Equal(VultrFailure.Unfinished, result.Failure);
         Assert.Equal(3, Clock.Pauses);
     }
 

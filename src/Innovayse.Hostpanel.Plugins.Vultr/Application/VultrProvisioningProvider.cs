@@ -16,7 +16,8 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Application;
 
 /// <summary>
 /// Vultr as a Hostpanel virtual server plugin (<see cref="IVirtualServerPlugin"/>, with the server listing of
-/// <see cref="IVirtualServerListPlugin"/>). One instance serves every Vultr account: each call carries its server
+/// <see cref="IVirtualServerListPlugin"/> and the snapshots of <see cref="IVirtualServerSnapshotPlugin"/>). One
+/// instance serves every Vultr account: each call carries its server
 /// record, whose API token is the API key, and the plugin keeps no state between calls. The provisioning reference of a
 /// virtual server is its Vultr id. A create is keyed on the label the host chose and stored before the first call,
 /// together with a tag that records the service, so a repeated create finds the instance and answers
@@ -24,16 +25,21 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Application;
 /// </summary>
 /// <remarks>
 /// Vultr bills an instance until it is deleted, so a terminate deletes the instance for good. Every change waits for
-/// the instance to show it, for ninety seconds on the clock (three minutes for a create), and throws when it has not,
-/// so the host retries. An answer that is not a clear, final refusal (a rate limit, a server error, a platform that
-/// cannot be reached, any other client error) is thrown too. The platform's own sentences are never read, returned or
-/// logged. The plugin has no console session and no root password reset to call, so those two operations answer
-/// <see cref="PanelOperationOutcome.NotSupported"/>. Vultr generates the root password and returns it only to the call
-/// that creates or reinstalls the instance, so a repeated create answers
-/// <see cref="PanelOperationOutcome.AlreadyApplied"/> with no password: the plugin has none to hand back, which is not
-/// the requested password having been applied.
+/// the instance to show it, for ninety seconds on the clock (three minutes for a create). A power change, a plan change
+/// or a terminate that the platform accepted and has not shown by then is answered
+/// <see cref="PanelOperationOutcome.Pending"/>, and the host repeats the call; a create or a reinstall that does not
+/// show is thrown, because the root password is only in the answer of the call. An answer that is not a clear, final
+/// refusal (a rate limit, a server error, a platform that cannot be reached, any other client error) is thrown too. The
+/// platform's own sentences are never read, returned or logged. The plugin has no console session and no root password
+/// reset to call, so those two operations answer <see cref="PanelOperationOutcome.NotSupported"/>. Vultr generates the
+/// root password and returns it only to the call that creates or reinstalls the instance, so a repeated create answers
+/// <see cref="PanelOperationOutcome.AlreadyApplied"/> with no password and
+/// <see cref="VirtualServerInstance.PasswordUnknown"/> set, which makes the host offer a reset. Backups and a firewall
+/// are not implemented: the API has no call that takes or deletes a backup, and a firewall group with no rule is not
+/// known to let all traffic through.
 /// </remarks>
-public sealed class VultrProvisioningProvider : ProvisioningProviderBase, IVirtualServerListPlugin
+public sealed class VultrProvisioningProvider
+    : ProvisioningProviderBase, IVirtualServerListPlugin, IVirtualServerSnapshotPlugin
 {
     /// <summary>
     /// The plugin id as declared in plugin.json.
@@ -64,6 +70,11 @@ public sealed class VultrProvisioningProvider : ProvisioningProviderBase, IVirtu
     /// Usage, console, catalogues, listing and connection test.
     /// </summary>
     private readonly VultrReadOperations _reads;
+
+    /// <summary>
+    /// List, take, restore and delete snapshots.
+    /// </summary>
+    private readonly VultrSnapshotOperations _snapshots;
 
     /// <summary>
     /// Initializes the provider; called by the plugin activator through its one public constructor.
@@ -105,6 +116,7 @@ public sealed class VultrProvisioningProvider : ProvisioningProviderBase, IVirtu
         _power = new VultrPowerOperations(logger, marks);
         _lifecycle = new VultrLifecycleOperations(logger, marks);
         _reads = new VultrReadOperations(time, marks);
+        _snapshots = new VultrSnapshotOperations(logger, marks);
     }
 
     /// <inheritdoc/>
@@ -247,6 +259,37 @@ public sealed class VultrProvisioningProvider : ProvisioningProviderBase, IVirtu
             context.Server,
             PanelAccountListResult.Refused(PanelRefusalReason.AccessDenied),
             api => _reads.ListServersAsync(api, context.Cursor, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<ValueResult<IReadOnlyList<VirtualServerRestorePoint>, PanelRefusalReason>> ListSnapshotsAsync(
+        PanelAccountContext context,
+        CancellationToken ct)
+    {
+        return OnAccountAsync(
+            context.Server,
+            Denied<IReadOnlyList<VirtualServerRestorePoint>>(),
+            api => _snapshots.ListAsync(api, context.Service, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<PanelActionResult> CreateSnapshotAsync(
+        VirtualServerRestorePointCreateContext context,
+        CancellationToken ct)
+    {
+        return OnAccountAsync(context.Server, DeniedAction(), api => _snapshots.CreateAsync(api, context, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<PanelActionResult> RestoreSnapshotAsync(VirtualServerRestorePointContext context, CancellationToken ct)
+    {
+        return OnAccountAsync(context.Server, DeniedAction(), api => _snapshots.RestoreAsync(api, context, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<PanelActionResult> DeleteSnapshotAsync(VirtualServerRestorePointContext context, CancellationToken ct)
+    {
+        return OnAccountAsync(context.Server, DeniedAction(), api => _snapshots.DeleteAsync(api, context, ct));
     }
 
     /// <summary>

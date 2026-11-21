@@ -20,7 +20,7 @@ src/Innovayse.Hostpanel.Plugins.Vultr/
   Infrastructure/              everything that touches the outside world
     Configuration/             the endpoint and credentials, paths, query names, operation labels, polling and read limits
     Dtos/                      the platform's JSON shapes (the Wire records), mapped to Domain types before they leave
-    Storage/                   the marks of an instance (suspended, reinstalling) in the host's plugin store
+    Storage/                   the marks of an instance (suspended, reinstalling, restoring, changing plan) in the host's plugin store
 tests/Innovayse.Hostpanel.Plugins.Vultr.Tests/   mirrors src/, plus Architecture/ and Support/
 ```
 
@@ -31,8 +31,10 @@ creates the plugin and the plugin has to compose itself. `Architecture/LayerDepe
 ## The manifest (`plugin.json`)
 
 - `id` is the plugin id: lower case, digits and single hyphens, never changed after release.
-- `author` is `Innovayse`. `type` is `Provisioning`. `capabilities` lists `virtualServer` and `virtualServerList`, the two
-  interfaces the provider implements. `serverModules` lists the module ids the plugin serves.
+- `author` is `Innovayse`. `type` is `Provisioning`. `capabilities` lists `virtualServer`, `virtualServerList` and
+  `virtualServerSnapshots`, the interfaces the provider implements; a capability is declared only when it is implemented,
+  and backups, firewall and console are not (a regression test says so). `minHostVersion` is 0.8.0, the host that knows
+  the SDK 3.11.0 contract. `serverModules` lists the module ids the plugin serves.
 - `entryPoint` is the full name of the provider class and must be updated if the class moves.
 - `version` equals `<Version>` in the project file and the release tag, without the `v`.
 
@@ -49,8 +51,9 @@ creates the plugin and the plugin has to compose itself. `Architecture/LayerDepe
 - **JSON is read exactly**: plain `JsonSerializerOptions`, member names in their own case, numbers from numbers only.
 - **Time is the injected `TimeProvider`**: the deadline of a call, the pause between two reads and the total time of a wait
   (90 seconds, 180 for a create, reads included). Tests move a fake clock and wait for nothing.
-- **The root password is returned once.** Vultr generates it and the SDK has no value for "password unknown", so a repeated
-  create answers `AlreadyApplied` without one; a rebuild without a password is refused with `Other`.
+- **The root password is returned once.** Vultr generates it and returns it only in the answer of the create and of a
+  reinstall. A repeated create answers `AlreadyApplied` without one and with `PasswordUnknown` set; a rebuild without a
+  password is refused with `Other`.
 - **Never log or report the API key or a root password, and never put one in an address.** The key travels only in the
   authorization header.
 - **Refusals, missing servers and unsupported operations are outcomes**, never exceptions. Throw only when the result is
@@ -59,10 +62,15 @@ creates the plugin and the plugin has to compose itself. `Architecture/LayerDepe
   message text. The message is not even read.
 - **A rate limit (429) and a server error (5xx) are thrown**, never turned into an outcome.
 - **Every read of an answer is bounded**: by a size limit and by a deadline, so a slow or endless answer cannot hold a worker.
-- **A state change is waited for within a bounded time** and a change that has not happened by then is thrown. For a
+- **A state change is waited for within a bounded time.** For a power change, a plan change or a delete that has not
+  happened by then, the answer is `Pending` and the host repeats the call, which reads the state first. A create and a
+  reinstall are thrown instead, because their answer carries the only copy of a root password. For a
   reinstall or a rebuild the reinstalling mark stays, so the host's retry does not erase the disk a second time.
+- **Snapshots are found by their description.** The platform lists the snapshots of the whole account and a snapshot names
+  no instance, so the plugin writes `hostpanel-<instance id>-<name>` and works only on the snapshots described that way for
+  the instance. It never acts on a snapshot of another instance, keeps no record and reads a status word by its exact name.
 - **Tags are written as a whole, so the plugin writes only one, once.** The service tag is sent when an instance is
-  created and the tags are never rewritten. The suspended mark and the reinstalling mark live in the plugin store
+  created and the tags are never rewritten. The suspended, reinstalling, restoring and changing plan marks live in the plugin store
   (`Infrastructure/Storage`), keyed by the instance id, so a tag someone else writes can never be lost.
 - **A vendor word is read by its exact name** (a `switch` on constants), never with `Enum.TryParse`, which also accepts
   comma lists and numbers.

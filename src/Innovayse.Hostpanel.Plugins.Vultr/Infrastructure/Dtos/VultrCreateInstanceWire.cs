@@ -11,7 +11,7 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Dtos;
 /// <param name="Hostname">The host name.</param>
 /// <param name="OsId">The id of the operating system.</param>
 /// <param name="Tags">The tags the instance is created with.</param>
-/// <param name="Backups">The word that keeps the paid automatic backups off.</param>
+/// <param name="Backups">The word that switches the paid automatic backups on or off.</param>
 /// <param name="EnableIpv6">Whether the instance gets an IPv6 address.</param>
 /// <param name="UserData">
 /// The base64 cloud-init text, or <see langword="null"/> for none; left out when <see langword="null"/>.

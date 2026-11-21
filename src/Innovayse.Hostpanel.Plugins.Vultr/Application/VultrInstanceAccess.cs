@@ -35,12 +35,18 @@ internal static class VultrInstanceAccess
     /// Turns a failure into the answer of an operation that returns no value.
     /// </summary>
     /// <param name="failure">The failure.</param>
-    /// <returns><c>NotFound</c> for a missing instance, otherwise a refusal.</returns>
+    /// <returns>
+    /// <c>NotFound</c> for a missing instance, <c>Pending</c> for a change the platform has not finished, otherwise a
+    /// refusal.
+    /// </returns>
     public static PanelActionResult ActionFor(VultrFailure failure)
     {
-        return failure == VultrFailure.NotFound
-            ? PanelActionResult.NotFound()
-            : PanelActionResult.Refused(VultrErrors.ToRefusal(failure));
+        return failure switch
+        {
+            VultrFailure.NotFound => PanelActionResult.NotFound(),
+            VultrFailure.Unfinished => PanelActionResult.Pending(),
+            _ => PanelActionResult.Refused(VultrErrors.ToRefusal(failure)),
+        };
     }
 
     /// <summary>

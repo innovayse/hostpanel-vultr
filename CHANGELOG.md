@@ -6,6 +6,47 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-21
+
+This release needs a host that knows the Hostpanel.Sdk 3.11.0 contract, so the minimum host version is now 0.8.0.
+
+### Added
+
+- Snapshots, as the `virtualServerSnapshots` capability: list, take, restore and delete. Vultr lists the snapshots of
+  the whole account and a snapshot does not name its instance, so the plugin writes the instance id and the name the
+  host chose into the description and sees only the snapshots it described for that instance. A service can never list,
+  restore or delete a snapshot of another instance or one taken by hand, and the plugin keeps no record of its own. A
+  snapshot is taken in the background, so the call answers `Pending` until it exists and then `AlreadyApplied`. Only
+  finished snapshots are listed and restored. A name is at most 100 characters of printable ASCII. A snapshot status the
+  plugin does not know is thrown, never taken for a finished snapshot. A name with white space at either end is refused,
+  because the platform may trim a description and a trimmed one would no longer match, which would start a second paid
+  snapshot. When several snapshots carry one description, a finished one is preferred, then one being taken. A snapshot
+  quota refusal of the platform (an HTTP 400) is thrown and not mapped to `LimitReached`, because it could not be verified.
+- A restore sets a `restoring` mark before the call and answers `Pending`. A repeat sends nothing: it answers `Pending`
+  while the instance is changing state and `Succeeded` once it has settled, so the destructive restore is never sent
+  twice. If the call itself fails with an unknown outcome the mark stays and a repeat does not send it again either.
+- Product options for a create: `backups` (`enabled` or `disabled`, default `disabled`) switches Vultr's paid automatic
+  backups on, and `enableIpv6` (`true` or `false`, default `true`) decides whether the server gets an IPv6 address. Any
+  other value is refused with `Other` before anything is sent. They replace the two fixed values the create sent before.
+
+### Changed
+
+- A repeated create whose earlier answer was lost is now answered `AlreadyApplied` with `PasswordUnknown` set, so the
+  host knows the generated root password is gone and offers a reset instead of showing an empty password.
+- A start, a stop, a suspend (its halt), a plan change or a terminate that Vultr accepted and has not shown after ninety
+  seconds is now answered `Pending` instead of being thrown, and the host repeats the call. A plan change sets a mark
+  before the call, so a repeat that still finds the instance changing and on the old plan answers `Pending` and does not
+  send the move again. A create and a reinstall still throw when they do not show in time, because the root password is
+  only in the answer of the call that makes it.
+
+### Not declared
+
+- The backups capability: the Vultr API has no call that takes a backup or deletes one, and the SDK contract does not
+  accept `NotSupported` for those two.
+- The firewall capability: the Vultr documentation does not say how a firewall group with no rule behaves, so an empty
+  set of rules could not be shown to leave all traffic open.
+- The console capability stays off, because the API has no call that opens a console session.
+
 ## [1.2.0] - 2026-11-21
 
 ### Changed

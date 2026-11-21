@@ -46,8 +46,8 @@ public static class VultrErrors
     /// <param name="failure">The failure.</param>
     /// <returns>The refusal reason.</returns>
     /// <exception cref="VultrApiException">
-    /// <paramref name="failure"/> is <see cref="VultrFailure.NotFound"/>: a missing resource is an outcome of its own
-    /// where it is expected, and anywhere else it is an answer the plugin cannot act on.
+    /// <paramref name="failure"/> is <see cref="VultrFailure.NotFound"/> or <see cref="VultrFailure.Unfinished"/>: each
+    /// is an outcome of its own where it is expected, and anywhere else it is an answer the plugin cannot act on.
     /// </exception>
     public static PanelRefusalReason ToRefusal(VultrFailure failure)
     {
@@ -56,7 +56,7 @@ public static class VultrErrors
             VultrFailure.AccessDenied => PanelRefusalReason.AccessDenied,
             _ => throw new VultrApiException(
                 VultrApiFailureKind.Unexpected,
-                "the platform answered that a resource does not exist where it was expected"),
+                "the platform answered something that is no refusal where a refusal was expected"),
         };
     }
 
