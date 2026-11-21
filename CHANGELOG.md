@@ -6,6 +6,13 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-21
+
+### Changed
+
+- The plugin is built on Hostpanel.Sdk 3.11.0. The virtual server console capability that release adds is not declared,
+  because this plugin has no call that opens a console session and answers `NotSupported` to it.
+
 ### Fixed
 
 - Usage no longer fails as a whole when the bandwidth call of the platform fails. A failed call leaves the traffic
