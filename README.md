@@ -9,7 +9,7 @@ published by Innovayse. It is an external plugin: a separate .NET class library 
 `IVirtualServerSnapshotPlugin`.
 
 - Plugin id: `vultr`, type `Provisioning`, capabilities `virtualServer`, `virtualServerList` and `virtualServerSnapshots`,
-  server module `vultr`, minimum host version 0.8.0,
+  server module `vultr`, minimum host version 0.10.0,
   manifest version 2.
 - SDK: `Hostpanel.Sdk` **3.11.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.

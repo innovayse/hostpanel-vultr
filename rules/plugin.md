@@ -33,7 +33,7 @@ creates the plugin and the plugin has to compose itself. `Architecture/LayerDepe
 - `id` is the plugin id: lower case, digits and single hyphens, never changed after release.
 - `author` is `Innovayse`. `type` is `Provisioning`. `capabilities` lists `virtualServer`, `virtualServerList` and
   `virtualServerSnapshots`, the interfaces the provider implements; a capability is declared only when it is implemented,
-  and backups, firewall and console are not (a regression test says so). `minHostVersion` is 0.8.0, the host that knows
+  and backups, firewall and console are not (a regression test says so). `minHostVersion` is 0.10.0, the first host that knows
   the SDK 3.11.0 contract. `serverModules` lists the module ids the plugin serves.
 - `entryPoint` is the full name of the provider class and must be updated if the class moves.
 - `version` equals `<Version>` in the project file and the release tag, without the `v`.

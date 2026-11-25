@@ -98,7 +98,7 @@ public sealed class PluginManifestTests
     [Fact]
     public void Manifest_AsksForAHostThatKnowsSdk311()
     {
-        Assert.Equal("0.8.0", Load().MinHostVersion);
+        Assert.Equal("0.10.0", Load().MinHostVersion);
     }
 
     /// <summary>
