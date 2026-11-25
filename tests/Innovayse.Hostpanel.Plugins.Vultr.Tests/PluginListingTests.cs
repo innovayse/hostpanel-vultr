@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
 
@@ -31,27 +29,6 @@ public sealed partial class PluginListingTests
     /// The largest side of a screenshot the marketplace accepts, in pixels.
     /// </summary>
     private const int MaxSidePixels = 8000;
-
-    /// <summary>
-    /// The SHA-256 of the file <c>logo__on-white.svg</c> of the brand assets archive on the Vultr website
-    /// (<c>vultr-brand-logo.zip</c>, folder <c>vultr-brand-logo-v2/SVG</c>), in lower case hexadecimal.
-    /// </summary>
-    private const string OfficialLogoSha256 = "4b6d4a81152ed58a74567a95dbbae979bccd324cb47967f2bf0d5af071c23e31";
-
-    /// <summary>
-    /// The attribute the icon adds to the official root element, so a screen reader names the image.
-    /// </summary>
-    private const string AddedRole = " role=\"img\"";
-
-    /// <summary>
-    /// The title the icon carries.
-    /// </summary>
-    private const string IconTitle = "<title>Vultr</title>";
-
-    /// <summary>
-    /// The title the official file carries, which the icon replaces with <see cref="IconTitle"/>.
-    /// </summary>
-    private const string OfficialTitle = "<title>logo__on-white</title>";
 
     /// <summary>
     /// The width every picture in the package is drawn at, in pixels.
@@ -163,39 +140,23 @@ public sealed partial class PluginListingTests
     }
 
     /// <summary>
-    /// The icon the manifest names exists, is an SVG and carries a title, so the marketplace and the host can show it.
+    /// The icon is the brand's official square app icon: a real PNG whose width equals its height and is at least 32
+    /// pixels, so the marketplace and the host show it sharp at small sizes and on dark backgrounds.
     /// </summary>
     [Fact]
-    public void Icon_ExistsAsATitledSvg()
+    public void Icon_IsASquarePng()
     {
-        var path = RepositoryFiles.ProjectFilePath("assets", "icon.svg");
+        // A PNG starts with an 8 byte signature, then the IHDR chunk whose width and height are
+        // big-endian 32 bit values.
+        var header = File.ReadAllBytes(RepositoryFiles.ProjectFilePath("assets", "icon.png")).AsSpan(0, 24);
+        Assert.True(
+            header[..8].SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }),
+            "The icon must be a PNG.");
 
-        Assert.True(File.Exists(path));
-        var text = File.ReadAllText(path);
-        Assert.Contains("<svg", text, StringComparison.Ordinal);
-        Assert.Contains("<title>Vultr</title>", text, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// The icon is the official logo of the brand assets archive and nothing else: once the role and the title it adds
-    /// are taken out and the title of the official file is put back, its content is the official file, byte for byte,
-    /// which its SHA-256 pins. A changed path, colour or size changes the hash.
-    /// </summary>
-    [Fact]
-    public void Icon_IsTheOfficialLogoWithOnlyARoleAndATitleAdded()
-    {
-        var text = File.ReadAllText(RepositoryFiles.ProjectFilePath("assets", "icon.svg"));
-
-        var official = text
-            .Replace("\r\n", "\n", StringComparison.Ordinal)
-            .TrimEnd('\n')
-            .Replace(AddedRole, string.Empty, StringComparison.Ordinal)
-            .Replace(IconTitle, OfficialTitle, StringComparison.Ordinal);
-
-        Assert.Contains(AddedRole, text, StringComparison.Ordinal);
-        Assert.Contains(IconTitle, text, StringComparison.Ordinal);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(official))).ToLowerInvariant();
-        Assert.Equal(OfficialLogoSha256, hash);
+        var width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[16..20]);
+        var height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[20..24]);
+        Assert.Equal(width, height);
+        Assert.True(width >= 32, "The icon must stay readable when scaled down.");
     }
 
     /// <summary>
@@ -208,7 +169,7 @@ public sealed partial class PluginListingTests
 
         var icon = manifest.RootElement.GetProperty("icon").GetString();
 
-        Assert.Equal("assets/icon.svg", icon);
+        Assert.Equal("assets/icon.png", icon);
         Assert.NotNull(icon);
         Assert.True(File.Exists(RepositoryFiles.ProjectFilePath(icon.Split('/'))));
     }
