@@ -57,7 +57,7 @@ jobs:
           cp "$PROJECT_DIR/plugin.json" dist/vultr/
           cp CHANGELOG.md dist/vultr/
           mkdir -p dist/vultr/assets
-          cp "$PROJECT_DIR/assets/icon.svg" dist/vultr/assets/
+          cp "$PROJECT_DIR/assets/icon.png" dist/vultr/assets/
           mkdir -p dist/vultr/screenshots
           cp screenshots/*.webp dist/vultr/screenshots/
           count=$(find dist/vultr -type f | wc -l)

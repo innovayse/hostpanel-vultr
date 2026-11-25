@@ -179,7 +179,7 @@ dotnet build -p:NuGetAudit=false
 dotnet test --no-build
 ```
 
-The marketplace pictures in `screenshots/` are rendered from the SVG sources in `design/`, which embed `assets/icon.svg`.
+The marketplace pictures in `screenshots/` are rendered from the SVG sources in `design/`, which show the official logo.
 
 Read `rules/` before changing anything. Releases are described in `rules/plugin.md`.
 
@@ -189,7 +189,7 @@ The Vultr name and logo belong to their owner and are used here only to identify
 Vultr brand assets page (https://www.vultr.com/company/brand-assets/), from its logo package
 (https://www.vultr.com/marketing-sales-files/vultr-brand-logo.zip), the file `vultr-brand-logo-v2/SVG/logo__on-white.svg`.
 
-- `src/Innovayse.Hostpanel.Plugins.Vultr/assets/icon.svg` is that file, with its paths, style and colours unchanged. Only
-  `role="img"` was added and the `<title>` was set to `Vultr`.
+- `src/Innovayse.Hostpanel.Plugins.Vultr/assets/icon.png` is the official square Vultr app icon from https://www.vultr.com/,
+  unaltered.
 - The cover and the screenshots show the logo in its own colours on a light ground, with clear space around it, at 1600 by
   1000.
