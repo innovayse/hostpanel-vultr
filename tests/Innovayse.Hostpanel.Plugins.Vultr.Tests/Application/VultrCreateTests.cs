@@ -337,6 +337,32 @@ public sealed class VultrCreateTests
     }
 
     /// <summary>
+    /// A create the platform refuses because the account is at its instance limit or the plan has no capacity answers
+    /// HTTP 400 with the documented error body (<c>{"error": "...", "status": 400}</c>, see
+    /// https://www.vultr.com/api/#section/Introduction/Errors). The body carries no machine-readable code, and the plugin
+    /// never reads the message, so the answer is not mapped to <c>LimitReached</c>: it is thrown, nothing is created and no
+    /// text of the platform reaches the exception or the log.
+    /// </summary>
+    /// <param name="message">A message in the style of the platform's limit and capacity refusals.</param>
+    [Theory]
+    [InlineData("Server add failed: You have reached your instance limit.")]
+    [InlineData("Unable to create instance: the plan is out of stock in this region.")]
+    public async Task Create_QuotaOrCapacityRefusal_IsThrownAndLeavesNothingBehind(string message)
+    {
+        Harness.Cloud.Override = request => request.Method == HttpMethod.Post && request.Path == "/v2/instances"
+            ? FakeVultr.Error(HttpStatusCode.BadRequest, message)
+            : null;
+
+        var thrown = await Assert.ThrowsAsync<VultrApiException>(
+            () => Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
+
+        Assert.Equal(VultrApiFailureKind.Unexpected, thrown.Kind);
+        Assert.DoesNotContain(message, thrown.Message, StringComparison.Ordinal);
+        Assert.Empty(Harness.Cloud.Instances);
+        Assert.DoesNotContain(Harness.Log.Entries, entry => entry.Text.Contains(message, StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// A successful create is logged once, with the service id and nothing else about the instance.
     /// </summary>
     [Fact]

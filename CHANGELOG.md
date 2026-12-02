@@ -6,6 +6,10 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A test and operator notes for the refusal of a create at the account's instance limit or without capacity (thrown, never mapped to `LimitReached`), and the documented limits on the root password reset and a locations catalog.
+
 ## [1.3.2] - 2026-11-25
 
 ### Fixed

@@ -75,6 +75,13 @@ of the Hostpanel server has to be among them.
   `PasswordUnknown` set, so the host offers a reset instead of showing an empty password. It happens when the answer of a
   create is lost, and when the wait for the new instance runs out (the password in hand goes with the exception). A client
   in that state gets a password by a rebuild. A rebuild whose answer carries no password is refused with `Other` instead.
+- A create the platform refuses because the account is at its instance limit or the plan is out of capacity answers HTTP 400
+  with the plain error body (`error`, `status`). Vultr documents no code that tells it from any other bad request, and the
+  plugin never reads the message, so the answer is thrown (the host retries, nothing is created), never mapped to
+  `LimitReached`.
+- The plugin has no locations catalog: the SDK 3.11.0 virtual server contract has no call for regions (only images and
+  plans), so the region is the `region` setting of the server record and the plans list their own `locations`. Vultr's
+  `GET /v2/regions` exists but the host has nowhere to receive it.
 - Two first attempts of one create that run at the same moment can both find no instance and create two, because Vultr does
   not refuse a repeated label. Later retries find the instance that carries the tag of the service.
 - A create retry that finds its earlier instance still being created throws until the platform has finished.
