@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>Innovayse.Hostpanel.Plugins.Vultr</AssemblyName>
     <RootNamespace>Innovayse.Hostpanel.Plugins.Vultr</RootNamespace>
-    <Version>1.3.2</Version>
+    <Version>1.4.0</Version>
     <Description>Vultr virtual server plugin for Hostpanel: instances, plans, systems, power, reinstall, usage, listing and snapshots.</Description>
   </PropertyGroup>
 

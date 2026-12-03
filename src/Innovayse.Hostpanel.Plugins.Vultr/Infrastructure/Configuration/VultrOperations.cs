@@ -27,6 +27,11 @@ public static class VultrOperations
     public const string ListPlans = "list plans";
 
     /// <summary>
+    /// Reads the regions.
+    /// </summary>
+    public const string ListRegions = "list regions";
+
+    /// <summary>
     /// Reads the operating systems.
     /// </summary>
     public const string ListSystems = "list operating systems";

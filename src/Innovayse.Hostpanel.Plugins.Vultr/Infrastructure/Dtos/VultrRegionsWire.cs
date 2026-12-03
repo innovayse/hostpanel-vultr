@@ -1,0 +1,12 @@
+using System.Text.Json.Serialization;
+
+namespace Innovayse.Hostpanel.Plugins.Vultr.Infrastructure.Dtos;
+
+/// <summary>
+/// One page of the list of regions.
+/// </summary>
+/// <param name="Regions">The regions on the page, or <see langword="null"/> when the answer has none.</param>
+/// <param name="Meta">The paging information.</param>
+internal sealed record VultrRegionsWire(
+    [property: JsonPropertyName("regions")] List<VultrRegionWire>? Regions,
+    [property: JsonPropertyName("meta")] VultrMetaWire? Meta);

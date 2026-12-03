@@ -181,6 +181,59 @@ public sealed class VultrReadTests
     }
 
     /// <summary>
+    /// The locations are the regions of the platform once each, named by city and upper cased country code, with the
+    /// plans that name the region; a region without a city is left out and one no plan names has no plan.
+    /// </summary>
+    [Fact]
+    public async Task ListLocations_ListsTheRegionsWithThePlansTheyOffer()
+    {
+        var result = await Harness.Provider.ListLocationsAsync(
+            new VirtualServerCatalogContext(ProviderHarness.Server()),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal(new[] { "ewr", "fra", "sgp" }, result.Value!.Select(location => location.Id).ToArray());
+        var frankfurt = result.Value!.Single(location => location.Id == "fra");
+        Assert.Equal("Frankfurt, DE", frankfurt.Name);
+        Assert.Equal("DE", frankfurt.CountryCode);
+        Assert.Equal("Frankfurt", frankfurt.City);
+        Assert.Contains("vc2-1c-512mb", frankfurt.AvailablePlans!);
+        Assert.Equal(
+            new[] { "vc2-1c-1gb", "vc2-2c-4gb", "vc2-4c-8gb" },
+            result.Value!.Single(location => location.Id == "ewr").AvailablePlans!.ToArray());
+        Assert.Empty(result.Value!.Single(location => location.Id == "sgp").AvailablePlans!);
+    }
+
+    /// <summary>
+    /// The location catalogue meets the SDK's contract when the plan list of the settings names every plan a location
+    /// offers.
+    /// </summary>
+    [Fact]
+    public async Task ListLocations_IsAWellFormedCatalogue()
+    {
+        var harness = new ProviderHarness("fra");
+
+        await VirtualServerContract.AssertLocationsAreWellFormedAsync(
+            harness.Provider,
+            new VirtualServerCatalogContext(ProviderHarness.Server()));
+    }
+
+    /// <summary>
+    /// The locations are read with GET only, from the regions and the plans, each list once.
+    /// </summary>
+    [Fact]
+    public async Task ListLocations_ReadsTheRegionsAndThePlans()
+    {
+        await Harness.Provider.ListLocationsAsync(
+            new VirtualServerCatalogContext(ProviderHarness.Server()),
+            CancellationToken.None);
+
+        Assert.Single(Harness.Cloud.Requests, request => request.Path.EndsWith("/regions", StringComparison.Ordinal));
+        Assert.Single(Harness.Cloud.Requests, request => request.Path.EndsWith("/plans", StringComparison.Ordinal));
+        Assert.All(Harness.Cloud.Requests, request => Assert.Equal(HttpMethod.Get, request.Method));
+    }
+
+    /// <summary>
     /// Lists that span several pages are read to the end by following the platform's cursors.
     /// </summary>
     [Fact]

@@ -147,6 +147,50 @@ internal static class VultrWireMapper
     }
 
     /// <summary>
+    /// Maps a region to a location without its plans. The name is the city and the country code; a region without a
+    /// well formed id or a city is left out, and a country code is kept only when it is two ASCII letters.
+    /// </summary>
+    /// <param name="wire">The region.</param>
+    /// <returns>The location, or <see langword="null"/> for a region the plugin leaves out.</returns>
+    public static VirtualServerLocation? ToLocation(VultrRegionWire wire)
+    {
+        if (wire.Id is not { } id || !VultrRegions.IsValid(id) || string.IsNullOrWhiteSpace(wire.City))
+        {
+            return null;
+        }
+
+        var country = wire.Country is { Length: 2 } code && code.All(char.IsAsciiLetter)
+            ? code.ToUpperInvariant()
+            : null;
+        var name = country is null ? wire.City : $"{wire.City}, {country}";
+        return new VirtualServerLocation(id, name, country, wire.City, null);
+    }
+
+    /// <summary>
+    /// Maps a page of regions, leaving out the ones <see cref="ToLocation"/> leaves out.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <returns>The page.</returns>
+    public static VultrPage<VirtualServerLocation> ToLocationPage(VultrRegionsWire wire)
+    {
+        var locations = (wire.Regions ?? []).Select(ToLocation).OfType<VirtualServerLocation>().ToList();
+        return new VultrPage<VirtualServerLocation>(locations, NextCursor(wire.Meta), wire.Meta?.Total);
+    }
+
+    /// <summary>
+    /// Maps a page of plans as the platform describes them, so the regions of each plan can be matched later.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <returns>The page.</returns>
+    public static VultrPage<VultrPlanWire> ToPlanWirePage(VultrPlansWire wire)
+    {
+        return new VultrPage<VultrPlanWire>(
+            (wire.Plans ?? []).OfType<VultrPlanWire>().ToList(),
+            NextCursor(wire.Meta),
+            wire.Meta?.Total);
+    }
+
+    /// <summary>
     /// Maps a page of plans, leaving out the ones the region does not offer.
     /// </summary>
     /// <param name="wire">The answer.</param>
