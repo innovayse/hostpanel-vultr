@@ -68,6 +68,7 @@ public sealed class PluginManifestTests
             {
                 PluginCapabilities.VirtualServer,
                 PluginCapabilities.VirtualServerList,
+                PluginCapabilities.VirtualServerLocations,
                 PluginCapabilities.VirtualServerSnapshots,
             },
             manifest.Capabilities.ToArray());
@@ -93,12 +94,12 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The plugin needs a host that knows the 3.11.0 contract, which is what the manifest asks for.
+    /// The plugin needs a host that knows the 3.19.0 contract (the location catalogue), which is what the manifest asks for.
     /// </summary>
     [Fact]
-    public void Manifest_AsksForAHostThatKnowsSdk311()
+    public void Manifest_AsksForAHostThatKnowsSdk319()
     {
-        Assert.Equal("0.10.0", Load().MinHostVersion);
+        Assert.Equal("0.12.0", Load().MinHostVersion);
     }
 
     /// <summary>
@@ -113,6 +114,7 @@ public sealed class PluginManifestTests
         Assert.Equal(typeof(VultrProvisioningProvider), type);
         Assert.True(typeof(IVirtualServerPlugin).IsAssignableFrom(type));
         Assert.True(typeof(IVirtualServerListPlugin).IsAssignableFrom(type));
+        Assert.True(typeof(IVirtualServerLocationPlugin).IsAssignableFrom(type));
         Assert.True(typeof(IVirtualServerSnapshotPlugin).IsAssignableFrom(type));
         Assert.True(typeof(IProvisioningPlugin).IsAssignableFrom(type));
         Assert.False(typeof(IProvisioningPanelPlugin).IsAssignableFrom(type));

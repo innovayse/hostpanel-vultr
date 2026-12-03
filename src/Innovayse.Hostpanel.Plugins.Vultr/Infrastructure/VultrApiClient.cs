@@ -112,6 +112,47 @@ internal sealed class VultrApiClient : IVultrApi
     }
 
     /// <inheritdoc/>
+    public async Task<VultrResult<IReadOnlyList<VirtualServerLocation>>> ListLocationsAsync(CancellationToken ct)
+    {
+        var regions = await ReadAllAsync<VultrRegionsWire, VirtualServerLocation>(
+            VultrOperations.ListRegions,
+            VultrPaths.Regions,
+            [],
+            VultrWireMapper.ToLocationPage,
+            ct);
+        if (regions.Failure is { } regionFailure)
+        {
+            return VultrResult<IReadOnlyList<VirtualServerLocation>>.Fail(regionFailure);
+        }
+
+        // A plan names the regions that offer it, so the plans are read once and matched against each region.
+        var plans = await ReadAllAsync<VultrPlansWire, VultrPlanWire>(
+            VultrOperations.ListPlans,
+            VultrPaths.Plans,
+            [],
+            VultrWireMapper.ToPlanWirePage,
+            ct);
+        if (plans.Failure is { } planFailure)
+        {
+            return VultrResult<IReadOnlyList<VirtualServerLocation>>.Fail(planFailure);
+        }
+
+        var locations = regions.Value
+            .DistinctBy(location => location.Id)
+            .Select(location => location with
+            {
+                AvailablePlans = plans.Value
+                    .Select(wire => VultrWireMapper.ToPlan(wire, location.Id))
+                    .OfType<VirtualServerPlan>()
+                    .Select(plan => plan.Name)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList(),
+            })
+            .ToList();
+        return VultrResult<IReadOnlyList<VirtualServerLocation>>.Accept(locations);
+    }
+
+    /// <inheritdoc/>
     public async Task<VultrResult<VirtualServerPlan>> FindPlanAsync(
         string region,
         string planId,

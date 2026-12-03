@@ -23,6 +23,11 @@ public static class VultrPaths
     public const string Plans = "plans";
 
     /// <summary>
+    /// The collection of regions.
+    /// </summary>
+    public const string Regions = "regions";
+
+    /// <summary>
     /// The collection of operating systems.
     /// </summary>
     public const string OperatingSystems = "os";

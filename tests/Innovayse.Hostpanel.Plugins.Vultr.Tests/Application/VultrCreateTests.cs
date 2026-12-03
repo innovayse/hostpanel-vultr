@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Provisioning;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.Vultr.Domain.Exceptions;
 using Innovayse.Hostpanel.Plugins.Vultr.Tests.Support;
@@ -47,6 +48,49 @@ public sealed class VultrCreateTests
         Assert.Equal(instance.V6MainIp, result.Value.Ipv6Address);
         Assert.Equal(FakeVultr.GeneratedPassword, result.Value.GeneratedPassword);
         Assert.False(result.Value.PasswordUnknown);
+    }
+
+    /// <summary>
+    /// A location the host chose replaces the region of the settings, and the plan is looked up in that region.
+    /// </summary>
+    [Fact]
+    public async Task Create_LocationChosenByTheHost_CreatesTheInstanceInThatRegion()
+    {
+        var context = ProviderHarness.Create() with { LocationId = "fra", Plan = new PanelPackage("vc2-1c-512mb") };
+
+        var result = await Harness.Provider.CreateServerAsync(context, CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal("fra", Assert.Single(Harness.Cloud.Instances.Values).Region);
+    }
+
+    /// <summary>
+    /// A location id that cannot be a region id is refused with <c>Other</c> before any request is sent.
+    /// </summary>
+    [Fact]
+    public async Task Create_LocationThatIsNoRegionId_IsRefusedBeforeAnyRequest()
+    {
+        var context = ProviderHarness.Create() with { LocationId = "../instances" };
+
+        var result = await Harness.Provider.CreateServerAsync(context, CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        Assert.Empty(Harness.Cloud.Requests);
+    }
+
+    /// <summary>
+    /// A plan the chosen location does not offer is refused as unknown, and nothing is created.
+    /// </summary>
+    [Fact]
+    public async Task Create_PlanNotOfferedInTheChosenLocation_IsPackageUnknown()
+    {
+        var context = ProviderHarness.Create() with { LocationId = "ewr", Plan = new PanelPackage("vc2-1c-512mb") };
+
+        var result = await Harness.Provider.CreateServerAsync(context, CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.PackageUnknown, result.Reason);
+        Assert.Empty(Harness.Cloud.Instances);
     }
 
     /// <summary>

@@ -54,6 +54,14 @@ public interface IVultrApi
     Task<VultrResult<IReadOnlyList<VirtualServerPlan>>> ListPlansAsync(string region, CancellationToken ct);
 
     /// <summary>
+    /// Lists the regions of the platform, every region once, each with the plans <see cref="ListPlansAsync"/> lists
+    /// for it.
+    /// </summary>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The locations; the id of a location is the region id.</returns>
+    Task<VultrResult<IReadOnlyList<VirtualServerLocation>>> ListLocationsAsync(CancellationToken ct);
+
+    /// <summary>
     /// Finds a plan by its id.
     /// </summary>
     /// <param name="region">The id of the region the plan must be offered in.</param>

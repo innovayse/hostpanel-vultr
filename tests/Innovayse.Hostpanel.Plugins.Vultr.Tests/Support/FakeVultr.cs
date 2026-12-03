@@ -36,6 +36,19 @@ internal sealed class FakeVultr : HttpMessageHandler
     private const string CursorPrefix = "cur";
 
     /// <summary>
+    /// The regions <c>GET /v2/regions</c> lists: one twice, one with a lower case country code, one that no plan names,
+    /// and one without a city.
+    /// </summary>
+    private static readonly (string Id, string? City, string Country)[] RegionList =
+    [
+        ("ewr", "New Jersey", "US"),
+        ("fra", "Frankfurt", "de"),
+        ("ewr", "New Jersey", "US"),
+        ("sgp", "Singapore", "SG"),
+        ("xxx", null, "US"),
+    ];
+
+    /// <summary>
     /// The plans the fake offers: one is offered in a single region, one is listed twice and one names no region.
     /// </summary>
     private static readonly FakePlan[] Plans =
@@ -431,6 +444,19 @@ internal sealed class FakeVultr : HttpMessageHandler
             ("POST", ["snapshots"]) => TakeSnapshot(request),
             ("DELETE", ["snapshots", var id]) => DeleteSnapshot(id),
             ("GET", ["plans"]) => Page("plans", Plans.Select(PlanJson).ToList(), request.Query),
+            ("GET", ["regions"]) => Page(
+                "regions",
+                RegionList
+                    .Select(region => new Dictionary<string, object?>
+                    {
+                        ["id"] = region.Id,
+                        ["city"] = region.City,
+                        ["country"] = region.Country,
+                        ["continent"] = "Somewhere",
+                        ["options"] = new[] { "ddos_protection" },
+                    })
+                    .ToList(),
+                request.Query),
             ("GET", ["os"]) => Page("os", Systems.Select(SystemJson).ToList(), request.Query),
             _ => Error(HttpStatusCode.NotFound),
         };

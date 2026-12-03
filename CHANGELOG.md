@@ -4,9 +4,15 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the plugin follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.0] - Unreleased
 
 ### Added
+
+- A location catalogue (`IVirtualServerLocationPlugin`, capability `virtualServerLocations`) from `GET /v2/regions`: each region once, named by city and country code, with the plans whose `locations` name it. A create uses the location the host chose and falls back to the `region` setting. This replaces the README note that the plugin had no locations catalog.
+
+### Changed
+
+- Built on Hostpanel SDK 3.19.0, so the minimum Hostpanel version is 0.12.0.
 
 - A test and operator notes for the refusal of a create at the account's instance limit or without capacity (thrown, never mapped to `LimitReached`), and the documented limits on the root password reset and a locations catalog.
 

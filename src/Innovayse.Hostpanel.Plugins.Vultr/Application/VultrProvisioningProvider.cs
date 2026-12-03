@@ -39,7 +39,7 @@ namespace Innovayse.Hostpanel.Plugins.Vultr.Application;
 /// known to let all traffic through.
 /// </remarks>
 public sealed class VultrProvisioningProvider
-    : ProvisioningProviderBase, IVirtualServerListPlugin, IVirtualServerSnapshotPlugin
+    : ProvisioningProviderBase, IVirtualServerListPlugin, IVirtualServerLocationPlugin, IVirtualServerSnapshotPlugin
 {
     /// <summary>
     /// The plugin id as declared in plugin.json.
@@ -127,7 +127,7 @@ public sealed class VultrProvisioningProvider
         return OnAccountAsync(
             context.Server,
             Denied<VirtualServerInstance>(),
-            api => _lifecycle.CreateAsync(api, context, ConfiguredRegion(), ct));
+            api => _lifecycle.CreateAsync(api, context, context.LocationId?.Trim() ?? ConfiguredRegion(), ct));
     }
 
     /// <inheritdoc/>
@@ -228,6 +228,17 @@ public sealed class VultrProvisioningProvider
             context.Server,
             Denied<IReadOnlyList<VirtualServerImage>>(),
             api => _reads.ListImagesAsync(api, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<ValueResult<IReadOnlyList<VirtualServerLocation>, PanelRefusalReason>> ListLocationsAsync(
+        VirtualServerCatalogContext context,
+        CancellationToken ct)
+    {
+        return OnAccountAsync(
+            context.Server,
+            Denied<IReadOnlyList<VirtualServerLocation>>(),
+            api => _reads.ListLocationsAsync(api, ct));
     }
 
     /// <inheritdoc/>

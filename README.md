@@ -8,10 +8,10 @@ published by Innovayse. It is an external plugin: a separate .NET class library 
 `Hostpanel.Sdk` package and implements `IVirtualServerPlugin`, `IVirtualServerListPlugin` and
 `IVirtualServerSnapshotPlugin`.
 
-- Plugin id: `vultr`, type `Provisioning`, capabilities `virtualServer`, `virtualServerList` and `virtualServerSnapshots`,
-  server module `vultr`, minimum host version 0.10.0,
+- Plugin id: `vultr`, type `Provisioning`, capabilities `virtualServer`, `virtualServerList`, `virtualServerLocations` and `virtualServerSnapshots`,
+  server module `vultr`, minimum host version 0.12.0,
   manifest version 2.
-- SDK: `Hostpanel.Sdk` **3.11.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.19.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
 
@@ -23,7 +23,7 @@ example `vc2-1c-1gb`), an image is a Vultr operating system, identified by its n
 
 | Host operation | Vultr API v2 call | Notes |
 |---|---|---|
-| Create | `GET /instances?label=`, `GET /plans`, `GET /os`, `POST /instances` | Keyed on the label and a tag. The plugin tags the instance `hostpanel-service-<service id>`. Vultr does not keep labels unique, so the plugin looks the label up first: an instance that holds the label and carries the tag of the same service is the earlier attempt (`AlreadyApplied` with its reference); an instance that holds the label without that tag makes the name `NameInvalid`. The plan (in the region of the settings) and the system are looked up first (`PackageUnknown`, `ImageUnknown`). The paid automatic backups and the IPv6 address follow the product options (see Product options), `disabled` and on by default. The call waits until the instance is active, powered on and up, and answers its addresses and the root password from the create answer. An earlier attempt that is still being created is not answered but thrown, so the host asks again once its state is final. An SSH key is authorized for root through cloud-init user data. |
+| Create | `GET /instances?label=`, `GET /plans`, `GET /os`, `POST /instances` | Keyed on the label and a tag. The plugin tags the instance `hostpanel-service-<service id>`. Vultr does not keep labels unique, so the plugin looks the label up first: an instance that holds the label and carries the tag of the same service is the earlier attempt (`AlreadyApplied` with its reference); an instance that holds the label without that tag makes the name `NameInvalid`. The plan (in the location the host chose, or else the region of the settings) and the system are looked up first (`PackageUnknown`, `ImageUnknown`). The paid automatic backups and the IPv6 address follow the product options (see Product options), `disabled` and on by default. The call waits until the instance is active, powered on and up, and answers its addresses and the root password from the create answer. An earlier attempt that is still being created is not answered but thrown, so the host asks again once its state is final. An SSH key is authorized for root through cloud-init user data. |
 | Start, stop | `POST /instances/{id}/start`, `.../halt` | The state is read first; an instance already in the wanted state is `AlreadyApplied`. After the call the plugin waits until the platform shows the state. An instance that is changing state makes the call throw so the host retries. A change the platform accepted and has not shown after the wait is answered `Pending`, and the host repeats the call. |
 | Reboot | `POST /instances/{id}/reboot` | Not waited for, because the platform shows no state that changes. A stopped instance is refused (`Other`). |
 | Suspend, unsuspend | plugin store, `halt` | Suspend sets the suspended mark in the plugin store first, then halts the instance. Start, reboot, plan change, reinstall are refused with `AccessDenied` while the mark is set. Unsuspend clears the mark and does not start the instance. No tag is written. |
@@ -34,6 +34,7 @@ example `vc2-1c-1gb`), an image is a Vultr operating system, identified by its n
 | Console | none | The API has no call for it. A known instance answers `NotSupported`, and the capability is not declared. |
 | Snapshots | `GET /snapshots`, `POST /snapshots`, `DELETE /snapshots/{id}`, `POST /instances/{id}/restore` | See Snapshots below. Backups and a firewall are not implemented, see Not implemented. |
 | Usage | `GET /instances/{id}`, `GET /instances/{id}/bandwidth` | Power state, the memory and disk of the plan, the outbound traffic of the current calendar month (UTC) and the monthly traffic the plan allows, in bytes. No processor or in use figures. |
+| Locations | `GET /regions`, `GET /plans` | Every page is read. Each region once, with the city, the country code and the plans that name it in their `locations`. |
 | Plans, images | `GET /plans`, `GET /os` | Every page is read. Plans the region of the settings does not offer, and systems that need more than an id (uploaded images, snapshots, backups, applications), are left out. |
 | List servers | `GET /instances` | Pages of 100; the cursor is the one Vultr hands out. |
 | Test connection | `GET /instances` | Never throws for a platform that cannot be reached. The count is `meta.total`; Vultr reports no version. |
@@ -66,7 +67,7 @@ of the Hostpanel server has to be among them.
 
 | Key | Meaning |
 |---|---|
-| `region` | The id of the region new instances are created in, for example `ewr`. Lower case letters and digits, 2 to 16 characters. Required. The plan list shows the plans this region offers. |
+| `region` | The id of the region new instances are created in when the host sends no location, for example `ewr`. Lower case letters and digits, 2 to 16 characters. Required. The plan list shows the plans this region offers. A location the host chose replaces it for that create; one that is not a well formed region id is refused with `Other` before anything is sent, and the plan is looked up in the chosen region. |
 
 ## Behaviour to know
 
@@ -79,9 +80,10 @@ of the Hostpanel server has to be among them.
   with the plain error body (`error`, `status`). Vultr documents no code that tells it from any other bad request, and the
   plugin never reads the message, so the answer is thrown (the host retries, nothing is created), never mapped to
   `LimitReached`.
-- The plugin has no locations catalog: the SDK 3.11.0 virtual server contract has no call for regions (only images and
-  plans), so the region is the `region` setting of the server record and the plans list their own `locations`. Vultr's
-  `GET /v2/regions` exists but the host has nowhere to receive it.
+- Locations come from `GET /v2/regions` (cursor paged, `id`, `city`, `country`, `continent`, `options`). Each region is
+  listed once, named by its city and upper cased country code, and offers the plans whose `locations` (from `GET /plans`,
+  read once) name it; a region no plan names is listed with no plan. A create uses the location the host chose and
+  falls back to the `region` setting.
 - Two first attempts of one create that run at the same moment can both find no instance and create two, because Vultr does
   not refuse a repeated label. Later retries find the instance that carries the tag of the service.
 - A create retry that finds its earlier instance still being created throws until the platform has finished.
