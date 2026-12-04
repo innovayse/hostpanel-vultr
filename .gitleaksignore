@@ -1,0 +1,4 @@
+# gitleaks false positives, reviewed: test fixtures with synthetic or documented sample values, PEM marker strings, format samples and character alphabets. No live credential.
+89a3c1647af1696aa695af14aff9cbe81d43d039:tests/Innovayse.Hostpanel.Plugins.Vultr.Tests/Infrastructure/VultrApiClientTests.cs:generic-api-key:589
+89a3c1647af1696aa695af14aff9cbe81d43d039:tests/Innovayse.Hostpanel.Plugins.Vultr.Tests/Infrastructure/VultrEndpointTests.cs:generic-api-key:121
+fd057f3f294410de02061cdaf134a9ef5f483aa4:tests/Innovayse.Hostpanel.Plugins.Vultr.Tests/Support/FakeVultr.cs:generic-api-key:25
